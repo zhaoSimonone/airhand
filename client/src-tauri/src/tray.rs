@@ -110,7 +110,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
 /// * macOS 卸载时：AppKit 移除图标时会改写 App 自己的偏好设置（清掉图标的位置等），要在删偏好设置之前做，
 ///   删完之后再移除会留下一个空的偏好设置文件（见 `uninstall::remove_preferences`）；
 /// * Windows 仅为当前用户安装的那一份让开时：被控端已经停了，菜单里的控制码、连接状态都不对了
-#[cfg(any(target_os = "macos", windows))]
+/// * macOS 改激活策略后重建托盘图标时：先拿掉旧的（见 `lib.rs` 的 `build_tray`）
 pub fn remove(app: &AppHandle) {
     drop(app.remove_tray_by_id(TRAY_ID));
 }

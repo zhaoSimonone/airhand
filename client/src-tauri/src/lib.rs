@@ -243,6 +243,24 @@ fn show_in_dock(app: &AppHandle, visible: bool) {
         tauri::ActivationPolicy::Accessory
     };
     let _ = app.set_activation_policy(policy);
+    // 改激活策略（辅助程序 ↔ 普通程序）时 macOS 会重建状态栏，状态栏上的图标会跟着没了，
+    // 而且不会自己回来：重新建一个托盘图标。
+    build_tray(app);
+}
+
+/// 建托盘图标，并按当前状态刷新菜单里的内容。
+fn build_tray(app: &AppHandle) {
+    if !tray::available() {
+        return;
+    }
+    // 已经有就先拿掉：同一个 id 不能建两次
+    tray::remove(app);
+    let st = app.state::<AppState>().hub.borrow().clone();
+    if let Err(e) = tray::create(app) {
+        warn!("can't create the tray icon: {e:#}");
+    } else {
+        tray::refresh(app, &st);
+    }
 }
 
 fn open_console(app: &AppHandle) {
@@ -813,9 +831,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            if tray::available() {
-                tray::create(&handle)?;
-            }
+            // 托盘图标改到应用完全启动之后再建（见 RunEvent::Ready）：
+            // setup 阶段应用还没启动完，macOS 26 有时会把刚建的状态栏图标直接丢掉
             #[cfg(target_os = "linux")]
             exit_on_signals(handle.clone());
             // Windows：安装包升级、卸载这一份 Airhand 时让托盘退出（见 winsvc::watch_quit）
@@ -896,6 +913,12 @@ pub fn run() {
     };
 
     app.run(|app, event| match event {
+        // 应用完全启动之后再建托盘图标：setup 阶段建的话 macOS 26 会把状态栏图标丢掉
+        RunEvent::Ready => {
+            if tray::available() {
+                build_tray(app);
+            }
+        }
         // 托盘程序：关闭所有窗口时不退出
         RunEvent::ExitRequested {
             code: None, api, ..
