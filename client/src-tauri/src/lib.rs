@@ -30,6 +30,8 @@ mod fullscreen;
 pub mod host;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "macos")]
+mod menubar;
 mod pointer;
 mod popout;
 mod single_instance;
@@ -168,6 +170,12 @@ fn switch_services(app: &AppHandle, mode: Mode) {
     let current = state.hub.borrow().mode;
     if current != mode {
         info!(?mode, "switching mode");
+        // 记住这次的选择（macOS / Linux：控制台里只有"切换为被控端"，切回控制端得靠菜单栏图标的菜单，
+        // 所以下次启动时接着用，见 [`config::saved_mode`]）
+        #[cfg(not(target_os = "windows"))]
+        if let Err(e) = config::save_mode(mode == Mode::Controller) {
+            warn!("can't save the mode: {e:#}");
+        }
         // 被控端跟着模式启停（打开控制台时停下）
         let host_follows = !status::HOST_WITH_CONSOLE;
         let mut sv = state.services.lock().unwrap();
@@ -224,12 +232,21 @@ fn save_controller_key(sv: &Services, key: String) {
 fn set_mode(app: &AppHandle, mode: Mode) {
     switch_services(app, mode);
     match mode {
-        Mode::Controller => open_console(app),
+        Mode::Controller => open_console(app, true),
         Mode::Host => {
             if let Some(w) = app.get_webview_window(CONSOLE) {
                 let _ = w.destroy();
             }
         }
+    }
+}
+
+/// 启动时恢复上次的模式：控制台照常打开，但不抢前台——用户正在做的事不被打断，
+/// 点菜单栏图标就能把它叫到前面来
+fn restore_mode(app: &AppHandle, mode: Mode) {
+    switch_services(app, mode);
+    if mode == Mode::Controller {
+        open_console(app, false);
     }
 }
 
@@ -263,13 +280,15 @@ fn build_tray(app: &AppHandle) {
     }
 }
 
-fn open_console(app: &AppHandle) {
+fn open_console(app: &AppHandle, focus: bool) {
     #[cfg(target_os = "macos")]
     show_in_dock(app, true);
     if let Some(w) = app.get_webview_window(CONSOLE) {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        if focus {
+            let _ = w.set_focus();
+        }
         return;
     }
     // 双击后的松键也会请求打开控制台；前一次还在异步建窗时不再创建。
@@ -326,7 +345,9 @@ fn open_console(app: &AppHandle) {
         let built = builder.build();
         match built {
             Ok(w) => {
-                let _ = w.set_focus();
+                if focus {
+                    let _ = w.set_focus();
+                }
             }
             Err(e) => warn!("can't open the console: {e}"),
         }
@@ -558,9 +579,10 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn on_tray_left_click(app: &AppHandle) {
     if app.state::<AppState>().hub.borrow().mode == Mode::Controller {
-        open_console(app);
+        open_console(app, true);
     }
 }
 
@@ -798,7 +820,7 @@ pub fn run() {
     clipfiles::macos::init(&hub);
     #[cfg(target_os = "macos")]
     awdl::init(&hub);
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(AppState {
             hub: hub.clone(),
             services: Mutex::default(),
@@ -829,6 +851,12 @@ pub fn run() {
             devices_load,
             devices_save,
         ])
+        ;
+    // macOS：菜单栏里是自己画的小窗（见 menubar.rs），菜单的动作走这里
+    // （Windows / Linux 是托盘图标自己的 on_menu_event，不然会处理两次）
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(|app, event| crate::on_menu(app, event.id().as_ref()));
+    let app = builder
         .setup(move |app| {
             let handle = app.handle().clone();
             // 托盘图标改到应用完全启动之后再建（见 RunEvent::Ready）：
@@ -852,13 +880,25 @@ pub fn run() {
             // 仅调试构建：方便开发时直接进入控制端
             let dev_controller =
                 cfg!(debug_assertions) && std::env::var_os("AIRHAND_DEV_CONTROLLER").is_some();
-            if dev_controller {
-                set_mode(&handle, Mode::Controller);
+            // 上次用的是控制端就接着用（macOS / Linux 默认以被控端启动，但控制台里只有"切换为被控端"，
+            // 切回控制端得靠菜单栏图标的菜单，所以模式是记着的）
+            let saved_controller = {
+                #[cfg(target_os = "windows")]
+                {
+                    false
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    config::saved_mode() == Some(true)
+                }
+            };
+            if dev_controller || saved_controller {
+                restore_mode(&handle, Mode::Controller);
             }
             #[cfg(target_os = "macos")]
             {
                 // 直接进入控制端时用不到被控端的权限，切回被控端时再请求
-                if !dev_controller {
+                if !dev_controller && !saved_controller {
                     host::macos::request_permissions();
                 }
                 watch_permissions(hub.clone());

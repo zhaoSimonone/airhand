@@ -1,41 +1,43 @@
 //! 系统托盘：图标 + 右键菜单（模式、服务器状态、控制码、切换模式、开机自动启动 / 登录时自动启动（macOS、
 //! Windows 仅为当前用户安装）、结束远程后锁屏、不自动睡眠（macOS）、远程控制时暂停隔空投送（macOS）、语言、退出）。
 
+#[cfg(not(target_os = "macos"))]
 use std::sync::OnceLock;
 
+#[cfg(not(target_os = "macos"))]
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
 
 use crate::i18n::{self, Lang};
 use crate::status::{AppStatus, HOST_WITH_CONSOLE, Mode, ServiceStatus};
 use airhand_link::{Problem, ServerState};
+use tracing::warn;
 
+#[cfg(not(target_os = "macos"))]
 const TRAY_ID: &str = "airhand";
+#[cfg(not(target_os = "macos"))]
 static ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
+/// 未连接时用的灰色图标（由彩色图标去色生成，macOS 的小窗也用它）
+#[cfg(not(target_os = "macos"))]
+static ICON_OFFLINE_PNG: &[u8] = include_bytes!("../icons/tray_offline.png");
 
+#[cfg(not(target_os = "macos"))]
 fn icon_online() -> Image<'static> {
     static IMG: OnceLock<Image<'static>> = OnceLock::new();
     IMG.get_or_init(|| Image::from_bytes(ICON_PNG).expect("tray icon").to_owned())
         .clone()
 }
 
-/// 未连接时使用灰色图标（运行时由彩色图标去色生成，不需要额外资源文件）。
+#[cfg(not(target_os = "macos"))]
 fn icon_offline() -> Image<'static> {
     static IMG: OnceLock<Image<'static>> = OnceLock::new();
     IMG.get_or_init(|| {
-        let src = icon_online();
-        let mut rgba = src.rgba().to_vec();
-        for px in rgba.as_chunks_mut::<4>().0 {
-            let l = (px[0] as u32 * 30 + px[1] as u32 * 59 + px[2] as u32 * 11) / 100;
-            let l = (l * 3 / 4 + 40).min(255) as u8;
-            px[0] = l;
-            px[1] = l;
-            px[2] = l;
-            px[3] = (px[3] as u32 * 85 / 100) as u8;
-        }
-        Image::new_owned(rgba, src.width(), src.height())
+        Image::from_bytes(ICON_OFFLINE_PNG)
+            .expect("tray icon")
+            .to_owned()
     })
     .clone()
 }
@@ -71,7 +73,23 @@ pub fn available() -> bool {
     true
 }
 
-pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
+/// macOS：不用系统的状态项——菜单栏太挤时，系统会把新加的状态项挤到刘海左边，
+/// 并且根本不画（辅助功能里还查得到，屏幕上什么都没有）。改为自己画一个小窗（见 [`crate::menubar`]）。
+#[cfg(target_os = "macos")]
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let st = AppStatus::default();
+        match build_menu(&handle, &st) {
+            Ok(menu) => crate::menubar::create(&handle, menu, false, "Airhand"),
+            Err(e) => warn!("can't build the menu: {e:#}"),
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let st = AppStatus::default();
     let builder = TrayIconBuilder::with_id(TRAY_ID);
     // Linux 的 AppIndicator 只接受图标文件：放到单独的临时目录里，退出时整个删掉
@@ -103,7 +121,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
                 _ => {}
             }
         })
-        .build(app)
+        .build(app)?;
+    Ok(())
 }
 
 /// 拿掉托盘图标（在主线程上调用）：
@@ -111,6 +130,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
 ///   删完之后再移除会留下一个空的偏好设置文件（见 `uninstall::remove_preferences`）；
 /// * Windows 仅为当前用户安装的那一份让开时：被控端已经停了，菜单里的控制码、连接状态都不对了
 /// * macOS 改激活策略后重建托盘图标时：先拿掉旧的（见 `lib.rs` 的 `build_tray`）
+#[cfg(target_os = "macos")]
+pub fn remove(_app: &AppHandle) {
+    crate::menubar::remove();
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn remove(app: &AppHandle) {
     drop(app.remove_tray_by_id(TRAY_ID));
 }
@@ -615,25 +640,20 @@ fn controlled_by(n: usize) -> String {
     }
 }
 
-pub fn refresh(app: &AppHandle, st: &AppStatus) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
-        return;
-    };
-    if let Ok(menu) = build_menu(app, st) {
-        let _ = tray.set_menu(Some(menu));
-    }
+/// 现在连上服务器了吗（图标用彩色的还是灰色的）
+fn is_online(st: &AppStatus) -> bool {
     // Windows 安装版：没连上服务里的被控端时，被控端的状态没有意义
     let host_known = st.service.is_none_or(|s| s.connected);
-    let online = if st.shows_host() {
+    if st.shows_host() {
         host_known && st.host.server == ServerState::Connected
     } else {
         st.controller == ServerState::Connected
-    };
-    let _ = tray.set_icon(Some(if online {
-        icon_online()
-    } else {
-        icon_offline()
-    }));
+    }
+}
+
+/// 鼠标停在图标上时提示的字
+fn tooltip(st: &AppStatus) -> String {
+    let host_known = st.service.is_none_or(|s| s.connected);
     let code_line = |code: u32| {
         let code = airhand_proto::format_code(code);
         tr!("控制码 {code}", "Control code {code}")
@@ -644,7 +664,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         (Mode::Controller, &st.controller, None)
     };
     let controllers = st.host.controllers.len();
-    let tip = match (shown, server, code) {
+    match (shown, server, code) {
         (Mode::Host, _, _) if !host_known => match st.service {
             Some(s) if s.running => tr!("Airhand · 被控端", "Airhand · Host"),
             _ => tr!(
@@ -674,6 +694,36 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
             "Airhand · 未连接服务器",
             "Airhand · Not connected to server"
         ),
-    };
-    let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+pub fn refresh(app: &AppHandle, st: &AppStatus) {
+    let online = is_online(st);
+    let tip = tooltip(st);
+    #[cfg(target_os = "macos")]
+    {
+        // macOS：小窗（菜单栏里的图标）不是 Tauri 的托盘，菜单和图标自己换
+        let st = st.clone();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(menu) = build_menu(&handle, &st) {
+                crate::menubar::set(menu, online, &tip);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Some(tray) = app.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        if let Ok(menu) = build_menu(app, st) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let _ = tray.set_icon(Some(if online {
+            icon_online()
+        } else {
+            icon_offline()
+        }));
+        let _ = tray.set_tooltip(Some(tip));
+    }
 }

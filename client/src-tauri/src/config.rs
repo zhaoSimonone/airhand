@@ -851,6 +851,41 @@ fn language_note() -> String {
     )
 }
 
+/// 记住是哪个模式的文件名。
+///
+/// 单独一个文件，不写进 `config.toml`：模式是这台机器自己的选择，和服务器、画质这些设置没关系，
+/// 也不想在配置文件里多出一项。
+const MODE_FILE: &str = "mode";
+
+/// 模式文件的路径（和 `config.toml` 在同一个目录里）
+fn mode_path() -> Option<PathBuf> {
+    Some(path()?.parent()?.join(MODE_FILE))
+}
+
+/// 上次是哪个模式：`Some(true)` 控制端，`Some(false)` 被控端，`None` 没记过（默认被控端）。
+///
+/// macOS / Linux 上被控端和控制端轮流运行，控制台里只有"切换为被控端"，没有切回来的按钮，
+/// 所以要记住上次的选择（见 [`save_mode`]），重启后接着用。
+#[cfg(not(target_os = "windows"))]
+pub fn saved_mode() -> Option<bool> {
+    let text = std::fs::read_to_string(mode_path()?).ok()?;
+    match text.trim() {
+        "controller" => Some(true),
+        "host" => Some(false),
+        _ => None,
+    }
+}
+
+/// 记下模式（控制端 / 被控端），下次启动时接着用
+#[cfg(not(target_os = "windows"))]
+pub fn save_mode(controller: bool) -> Result<()> {
+    if FROZEN.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(());
+    }
+    let path = mode_path().ok_or_else(|| anyhow::anyhow!("no config dir"))?;
+    write(&path, if controller { "controller" } else { "host" })
+}
+
 /// 写入文件开头的一项设置（`key = value`）。已经有了就只改值；没有（模板里没有）时加上 `note()` 这段说明，
 /// 排在已有的设置后面；一项设置都没有时放在文件开头的说明后面
 /// （直接插入的话 toml_edit 会把它排在整个文件的第一行，开头的说明前面）
