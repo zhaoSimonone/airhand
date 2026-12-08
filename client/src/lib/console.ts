@@ -58,6 +58,8 @@ export interface MediaView {
   audioClock(hostUs: number, localMs: number, appliedMs: number): void;
   /** 请被控端给每一路画面编一个关键帧（例如刚切回这个会话）。和解码出错时 Worker 自己要的一起限流 */
   requestKeyframe(): void;
+  /** 窗口重新可见：用最后一帧重画（见 video.ts 的 repaint） */
+  repaint(): void;
   /** 第 stream 路画面（多屏）画在 canvas 上：要看这一路之前交过去（之后主线程不能再画它） */
   addCanvas(stream: number, canvas: HTMLCanvasElement): void;
   /** 第 stream 路画面怎么显示：显示区域（设备像素；null = 1:1 显示）、画面增强的强度（见 enhance.ts） */
@@ -398,6 +400,7 @@ export class ConsoleLink {
       audioClock: (hostUs, localMs, appliedMs) =>
         this.post({ t: "clock", id, hostUs, at: performance.timeOrigin + localMs, appliedMs }),
       requestKeyframe: () => this.post({ t: "keyframe", id }),
+      repaint: () => this.post({ t: "repaint", id }),
       addCanvas: (stream, canvas) => {
         const offscreen = canvas.transferControlToOffscreen();
         this.post({ t: "canvas", id, stream, canvas: offscreen }, [offscreen]);

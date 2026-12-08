@@ -91,6 +91,15 @@ export class VideoPlayer {
     if (this.last) this.render(this.last);
   }
 
+  /**
+   * 窗口重新可见：WebKit 会丢掉被遮住期间 canvas 的内容，而画面静止时被控端不发新的帧，没有新帧会画上去。
+   * 用最后一帧马上重画；还没解出过任何一帧就只要关键帧
+   */
+  repaint() {
+    if (this.last) this.render(this.last);
+    else this.options.requestKeyframe();
+  }
+
   /** 一个画面包：头 + 码流（见 media.ts） */
   push(h: VideoHeader, data: Uint8Array) {
     const hostUs = h.captureUs;

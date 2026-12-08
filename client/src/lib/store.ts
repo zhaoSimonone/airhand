@@ -150,6 +150,16 @@ function syncVisibility() {
   }
 }
 
+// 窗口被别的窗口完全遮住再回来时，WebKit 会丢掉 canvas 的内容；画面静止时被控端不发新的帧，没有新帧会画上去。
+// 回到前台时让每个会话用最后一帧重画（见 video.ts 的 repaint）
+function repaintAll() {
+  for (const s of state.sessions) s.repaint();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") repaintAll();
+});
+window.addEventListener("focus", repaintAll);
+
 /** 多屏总览标签：两台以上才有意义；正在看的时候不消失 */
 export const showGrid = (st: State) => st.sessions.length >= 2 || (st.view === "grid" && st.sessions.length > 0);
 

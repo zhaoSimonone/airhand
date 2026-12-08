@@ -149,3 +149,53 @@ test("画面增强：canvas 变成显示的大小、用最后一帧马上重画�
     (globalThis as any).EncodedVideoChunk = chunks;
   }
 });
+
+test("窗口重新可见：没有新帧也用最后一帧重画；还没解出过就只要关键帧", () => {
+  const previous = (globalThis as any).VideoDecoder;
+  const chunks = (globalThis as any).EncodedVideoChunk;
+  const decoders: any[] = [];
+  (globalThis as any).VideoDecoder = class {
+    state = "unconfigured";
+    decodeQueueSize = 0;
+    callbacks: any;
+    constructor(callbacks: any) { this.callbacks = callbacks; decoders.push(this); }
+    configure() { this.state = "configured"; }
+    close() { this.state = "closed"; }
+    decode() {}
+  };
+  (globalThis as any).EncodedVideoChunk = class { constructor(_: any) {} };
+  const canvas = { width: 16, height: 16 };
+  const draws: any[][] = [];
+  const ctx: any = { drawImage: (...args: any[]) => draws.push(args) };
+  let keys = 0;
+  const player = new VideoPlayer({
+    canvas: canvas as any, ctx,
+    sync: { onVideo: (_h: number, now: number) => now } as any,
+    requestKeyframe() { keys++; }, unsupported() {}, recovered() {}, resized() {},
+  });
+  const frame = (timestamp: number) => ({
+    timestamp, displayWidth: 1280, displayHeight: 720, closed: false, close() { this.closed = true; },
+  });
+  try {
+    // 还没解出过任何一帧：没有可画的，只要关键帧
+    player.repaint();
+    assert.equal(draws.length, 0);
+    assert.equal(keys, 1);
+
+    player.push({ seq: 1, key: true, codec: "av1", width: 1280, height: 720, captureUs: 0 }, new Uint8Array(1));
+    const a = frame(1);
+    decoders[0].callbacks.output(a);
+    assert.equal(draws.length, 1);
+
+    // 被别的窗口遮住再回来：canvas 的内容丢了，画面静止时没有新的帧，用最后一帧马上重画
+    player.repaint();
+    assert.equal(draws.length, 2);
+    assert.equal(draws.at(-1)![0], a);
+    assert.equal(a.closed, false);
+    assert.equal(keys, 1, "有最后一帧就不要关键帧");
+  } finally {
+    player.dispose();
+    (globalThis as any).VideoDecoder = previous;
+    (globalThis as any).EncodedVideoChunk = chunks;
+  }
+});

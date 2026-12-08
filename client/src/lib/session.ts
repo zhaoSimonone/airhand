@@ -1199,6 +1199,11 @@ export class RemoteSession {
     if (v) this.view.requestKeyframe();
   }
 
+  /** 窗口重新可见（被别的窗口完全遮住之后）：WebKit 可能丢掉了 canvas 的内容，用最后一帧重画 */
+  repaint() {
+    this.view.repaint();
+  }
+
   /** 是否为当前正在查看的会话（只有它播放声音、只有它收本机的麦克风） */
   setForeground(v: boolean) {
     if (this.foreground === v) return;
