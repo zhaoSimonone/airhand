@@ -248,9 +248,16 @@ fn ns_image(bytes: &[u8]) -> Option<Retained<NSImage>> {
 
 /// 点一下图标：打开控制台（已经是控制端时切到前台）
 ///
-/// 不在这里切模式：控制台的设置里只有"切换为被控端"，切回去就找不回来了。
+/// 被控端模式下先切到控制端：macOS 上被控端和控制端轮流运行（见 `status::HOST_WITH_CONSOLE`），
+/// 控制台要连的是控制端服务（见 `console::connection`，没有控制端身份它会直接断开），
+/// 不切模式的话窗口开得出来却永远连不上。切换本身会打开控制台（见 `set_mode`），
+/// 从控制台切回被控端后，再点一下图标又能回到控制端。
 fn focus_console(view: &IconView) {
     let app = view.ivars().app.clone();
+    if app.state::<crate::AppState>().hub.borrow().mode != crate::status::Mode::Controller {
+        crate::set_mode(&app, crate::status::Mode::Controller);
+        return;
+    }
     let Some(w) = app.get_webview_window(crate::CONSOLE) else {
         crate::open_console(&app, true);
         return;
