@@ -201,6 +201,14 @@ export function requestToHost() {
   store.setConfirm({ kind: "toHost", sessions: n });
 }
 
+/**
+ * 切换为控制端。控制台在"被控端模式"下开出来时（macOS / Linux 上两者轮流运行）用它切回来：
+ * 那时控制台连不上控制端服务，一个会话都没有，所以不用先确认
+ */
+export function requestToController() {
+  void api.switchToController();
+}
+
 /** 用户确认之后 */
 export async function quit(kind: "close" | "toHost") {
   store.setConfirm(null);

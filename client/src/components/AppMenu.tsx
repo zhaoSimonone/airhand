@@ -5,7 +5,7 @@
 // 以前主菜单在最左边的 Logo 上：macOS 上和系统的红绿灯按钮挤在一起，点服务器状态也会在最左边弹出菜单。
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
-import { focusActive, requestToHost } from "../lib/actions";
+import { focusActive, requestToController, requestToHost } from "../lib/actions";
 import { setLang, useLang, useT, type Lang } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import { serverStatus, useStore } from "../lib/store";
@@ -48,6 +48,9 @@ export function SettingsButton() {
 function AppMenu({ onClose }: { onClose: () => void }) {
   const t = useT();
   const app = useStore((s) => s.app);
+  // 真实模式：macOS / Linux 上被控端和控制端轮流运行，控制台窗口在"被控端模式"下也开得出来，
+  // 那时它连不上控制端服务（见 src-tauri/src/console.rs）。这里不能假定自己一定是控制端
+  const host = useStore((s) => s.mode) === "host";
   const web = api.kind === "web";
   const [keys, setKeys] = useState(false);
 
@@ -57,7 +60,9 @@ function AppMenu({ onClose }: { onClose: () => void }) {
         <Logo size={38} />
         <div className="am-head-text">
           <div className="am-name">Airhand</div>
-          <div className="muted small">{t(web ? "menu.versionWeb" : "menu.version", { version: app?.version ?? "—" })}</div>
+          <div className="muted small">
+            {t(web ? "menu.versionWeb" : host ? "menu.versionHost" : "menu.version", { version: app?.version ?? "—" })}
+          </div>
         </div>
       </div>
 
@@ -87,21 +92,40 @@ function AppMenu({ onClose }: { onClose: () => void }) {
       {/* 网页版没有被控端模式，浏览器也会拦下这些快捷键 */}
       {!web && (
         <div className="am-actions">
-          <button
-            className="am-item"
-            onClick={() => {
-              onClose();
-              requestToHost();
-            }}
-          >
-            <span className="am-item-icon">
-              <IconSwap size={16} />
-            </span>
-            <span className="am-item-text">
-              {t("menu.toHost")}
-              <span className="muted small block">{t("menu.toHostHint")}</span>
-            </span>
-          </button>
+          {/* 被控端模式下控制台连不上控制端服务：给出切回控制端的入口（原来的按钮在这时是"切到已经在的模式"） */}
+          {host ? (
+            <button
+              className="am-item"
+              onClick={() => {
+                onClose();
+                requestToController();
+              }}
+            >
+              <span className="am-item-icon">
+                <IconSwap size={16} />
+              </span>
+              <span className="am-item-text">
+                {t("menu.toController")}
+                <span className="muted small block">{t("menu.toControllerHint")}</span>
+              </span>
+            </button>
+          ) : (
+            <button
+              className="am-item"
+              onClick={() => {
+                onClose();
+                requestToHost();
+              }}
+            >
+              <span className="am-item-icon">
+                <IconSwap size={16} />
+              </span>
+              <span className="am-item-text">
+                {t("menu.toHost")}
+                <span className="muted small block">{t("menu.toHostHint")}</span>
+              </span>
+            </button>
+          )}
           <button className={`am-item ${keys ? "open" : ""}`} aria-expanded={keys} onClick={() => setKeys((k) => !k)}>
             <span className="am-item-icon">
               <IconKeyboard size={16} />

@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Backend, PopoutFrames, SavedDevice, WindowFrame } from "../api";
+import type { AppInfo, Backend, Mode, PopoutFrames, SavedDevice, WindowFrame } from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
 
@@ -53,12 +53,30 @@ class DesktopConsole extends ConsoleLink implements Backend {
     super(() => invoke<string>("console_url"));
   }
 
+  // 不走控制端服务的 WebSocket（super.appInfo）：被控端模式下控制台连不上它（见 src-tauri/src/console.rs），
+  // 那样会一直等下去，菜单里的版本和配置文件路径都显示不出来
+  override appInfo() {
+    return invoke<AppInfo>("app_info");
+  }
+
   localClipboardText() {
     return invoke<string>("clipboard_text");
   }
 
   switchToHost() {
     return invoke<void>("switch_to_host");
+  }
+
+  switchToController() {
+    return invoke<void>("switch_to_controller");
+  }
+
+  mode() {
+    return invoke<Mode>("app_mode");
+  }
+
+  onModeChanged(cb: (mode: Mode) => void) {
+    return unlistenLater(listen<Mode>("mode-changed", (e) => cb(e.payload)));
   }
 
   loadDevices() {

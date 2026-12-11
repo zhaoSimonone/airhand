@@ -2,7 +2,7 @@
 // "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；画面增强、本地光标、滚屏方式是这台电脑自己显示的偏好，
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import type { AppInfo, Codec, Problem, QualitySettings, SavedDevice, ServerState } from "./api";
+import type { AppInfo, Codec, Mode, Problem, QualitySettings, SavedDevice, ServerState } from "./api";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
@@ -52,6 +52,11 @@ interface State {
    */
   serverProblem: Problem | null;
   app: AppInfo | null;
+  /**
+   * 本机当前的模式（真实状态，由 Rust 端给出）。macOS / Linux 上被控端和控制端轮流运行，
+   * 控制台窗口在"被控端模式"下也开得出来，那时它连不上控制端服务——界面不能假定自己一定是控制端
+   */
+  mode: Mode | null;
   decoders: Codec[];
   immersive: boolean;
   /** 画面增强（所有会话通用，见 enhance.ts） */
@@ -127,6 +132,7 @@ let state: State = {
   server: { state: "connecting" },
   serverProblem: null,
   app: null,
+  mode: null,
   decoders: ["h264"],
   immersive: false,
   enhance: loadEnhance(),
@@ -194,6 +200,7 @@ export const store = {
     for (const s of state.sessions) s.hostOnline(code);
   },
   setApp: (app: AppInfo) => set({ app }),
+  setMode: (mode: Mode) => set({ mode }),
   setDecoders: (decoders: Codec[]) => set({ decoders }),
   setView: (view: View) => {
     if (view === "new" && !state.draft) return store.newTab();

@@ -42,6 +42,7 @@ export default {
   // 设置（标签栏右侧的齿轮）
   "menu.title": "设置",
   "menu.version": "v{version} · 控制端模式",
+  "menu.versionHost": "v{version} · 被控端模式",
   "menu.versionWeb": "v{version} · 网页控制台",
   "menu.name": "本机名称",
   "menu.nameHintWeb": "对方电脑上显示的控制端名称（AIRHAND_NAME）",
@@ -52,6 +53,8 @@ export default {
   "menu.copied": "已复制",
   "menu.toHost": "切换为被控端",
   "menu.toHostHint": "关闭控制台，让这台电脑可以被别人控制",
+  "menu.toController": "切换为控制端",
+  "menu.toControllerHint": "控制台现在连不上控制端服务，切过去才能连接别的电脑",
   "menu.shortcuts": "键盘快捷键",
   "menu.shortcutsHint": "没有在操作远程电脑时可用",
   "shortcut.newTab": "新建连接",

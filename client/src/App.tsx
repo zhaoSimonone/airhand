@@ -58,6 +58,9 @@ function Console() {
       store.setApp(info);
       setLang(info.lang);
     });
+    // 真实模式（不是界面上的文案）：被控端模式下控制台连不上控制端服务，菜单里要如实显示并给出切回来的入口
+    void api.mode().then(store.setMode);
+    const unMode = api.onModeChanged(store.setMode);
     void api.serverStatus().then(store.setServer);
     void loadDevices();
     void supportedDecoders().then(store.setDecoders);
@@ -96,6 +99,7 @@ function Console() {
       unStatus();
       unOnline();
       unLang();
+      unMode();
       unClose?.();
       unWinFs();
       window.removeEventListener("keydown", onKey);

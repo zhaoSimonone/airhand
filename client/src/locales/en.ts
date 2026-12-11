@@ -38,6 +38,7 @@ const en: Record<MsgKey, Msg> = {
 
   "menu.title": "Settings",
   "menu.version": "v{version} · Controller mode",
+  "menu.versionHost": "v{version} · Host mode",
   "menu.versionWeb": "v{version} · Web console",
   "menu.name": "This computer",
   "menu.nameHintWeb": "The name remote computers see for this console (AIRHAND_NAME)",
@@ -48,6 +49,8 @@ const en: Record<MsgKey, Msg> = {
   "menu.copied": "Copied",
   "menu.toHost": "Switch to host",
   "menu.toHostHint": "Close the console and let others control this computer",
+  "menu.toController": "Switch to controller",
+  "menu.toControllerHint": "The console can't reach the controller service right now; switch to connect to other computers",
   "menu.shortcuts": "Keyboard shortcuts",
   "menu.shortcutsHint": "Available when you're not controlling a remote computer",
   "shortcut.newTab": "New connection",

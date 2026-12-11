@@ -145,6 +145,15 @@ export interface AppInfo {
   configPath?: string | null;
 }
 
+/**
+ * 本机的运行模式（与 Rust 端 status::Mode 对应）。
+ *
+ * macOS / Linux 上被控端和控制端轮流运行（见 status::HOST_WITH_CONSOLE）：控制台窗口在"被控端模式"下
+ * 也开得出来，但那时它连不上控制端服务（见 src-tauri/src/console.rs）。界面上的模式必须读这个真实状态，
+ * 不能写死成"控制端模式"
+ */
+export type Mode = "host" | "controller";
+
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
   /** 6 位控制码 */
@@ -396,6 +405,15 @@ export interface Backend {
   localClipboardText(): Promise<string>;
   /** 切换到被控端（只有桌面版） */
   switchToHost(): Promise<void>;
+  /**
+   * 切换到控制端（只有桌面版）。控制台在"被控端模式"下开出来时，菜单里靠它切回来
+   * （那时控制台连不上控制端服务，会话一个都没有，不用先确认）
+   */
+  switchToController(): Promise<void>;
+  /** 本机当前的模式（真实状态；网页版没有被控端模式，永远是控制端） */
+  mode(): Promise<Mode>;
+  /** 模式被切换（包括在菜单栏 / 托盘菜单里切换）。返回取消订阅的函数 */
+  onModeChanged(cb: (mode: Mode) => void): () => void;
   /** 切换界面语言（桌面版同时作用于托盘菜单） */
   setLanguage(lang: Lang): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
