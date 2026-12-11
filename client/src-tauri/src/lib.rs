@@ -588,7 +588,7 @@ pub(crate) fn on_tray_left_click(app: &AppHandle) {
 
 // ───────────────────────────── 前端命令 ─────────────────────────────
 
-/// 控制台的 `appInfo`（经 WebSocket，见 [`console`]）
+/// 控制台的 `appInfo`（经 WebSocket，见 [`console`]；桌面版也走 Tauri 命令，见 [`app_info`]）
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
@@ -601,6 +601,11 @@ struct AppInfo {
     config_path: Option<String>,
 }
 
+/// 桌面版：控制台经 Tauri 命令要 `appInfo`（不经控制端服务的 WebSocket）。
+///
+/// 被控端模式下控制台连不上控制端服务（见 [`console::connection`]），走 WebSocket 的 `appInfo`
+/// 会一直等下去；菜单里的版本、配置文件路径在那时也要能显示
+#[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
         version: config::VERSION,
@@ -610,6 +615,14 @@ fn app_info() -> AppInfo {
         lang: i18n::current(),
         config_path: config::path().map(|p| p.display().to_string()),
     }
+}
+
+/// 本机当前的模式（真实状态，不是界面上的文案）。
+///
+/// 和 `appInfo` 一样走 Tauri 命令：被控端模式下控制台连不上控制端服务，界面只能从这里知道自己在被控端模式
+#[tauri::command]
+fn app_mode(state: tauri::State<'_, AppState>) -> Mode {
+    state.hub.borrow().mode
 }
 
 /// 我的设备（配置文件里本账户的）
@@ -737,6 +750,15 @@ async fn switch_to_host(app: AppHandle) -> Result<(), Problem> {
         .map_err(Problem::failed)
 }
 
+/// 切换到控制端。控制台在"被控端模式"下开出来时（窗口开得出来，但连不上控制端服务，
+/// 见 [`console::connection`]），菜单里给一个入口切回来
+#[tauri::command]
+async fn switch_to_controller(app: AppHandle) -> Result<(), Problem> {
+    let a = app.clone();
+    app.run_on_main_thread(move || set_mode(&a, Mode::Controller))
+        .map_err(Problem::failed)
+}
+
 // ───────────────────────────── 入口 ─────────────────────────────
 
 pub fn run() {
@@ -838,6 +860,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             console_url,
+            app_info,
+            app_mode,
             set_language,
             clipboard_text,
             set_fullscreen,
@@ -848,6 +872,7 @@ pub fn run() {
             popout_focus,
             popout_close,
             switch_to_host,
+            switch_to_controller,
             devices_load,
             devices_save,
         ])
@@ -909,6 +934,7 @@ pub fn run() {
             let mut rx = hub.subscribe();
             tauri::async_runtime::spawn(async move {
                 let mut lang = None;
+                let mut mode = None;
                 loop {
                     let st = rx.borrow_and_update().clone();
                     tray::refresh(&handle, &st);
@@ -918,6 +944,10 @@ pub fn run() {
                             let _ = w.set_title(&console_title());
                         }
                         let _ = handle.emit_to(CONSOLE, "lang-changed", cur);
+                    }
+                    // 控制台界面上的模式是读真实状态的（见 `app_mode`），模式变了要告诉它
+                    if mode.replace(st.mode) != Some(st.mode) {
+                        let _ = handle.emit_to(CONSOLE, "mode-changed", st.mode);
                     }
                     if rx.changed().await.is_err() {
                         break;
