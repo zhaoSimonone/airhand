@@ -17,9 +17,10 @@ use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSColor, NSEvent, NSImage, NSImageScaling, NSImageView,
     NSPanel, NSScreen, NSStatusWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
+use objc2_foundation::{NSData, NSInteger, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 use tauri::menu::Menu;
 use tauri::{AppHandle, Manager, Wry};
+use tracing::warn;
 
 /// 菜单栏图标（彩色 = 已连上服务器，灰色 = 没连上）
 static PNG_ONLINE: &[u8] = include_bytes!("../icons/tray.png");
@@ -33,6 +34,8 @@ const MARGIN: f64 = 2.0;
 const DRAG_THRESHOLD: f64 = 3.0;
 /// 记住图标横坐标的偏好名
 const POS_KEY: &str = "AirhandMenuBarX";
+/// 记住位置时所在的显示器（`CGDirectDisplayID`）的偏好名
+const SCREEN_KEY: &str = "AirhandMenuBarScreen";
 
 /// 图标小窗里存的东西
 struct Ivars {
@@ -133,21 +136,11 @@ pub fn create(app: &AppHandle, menu: Menu<Wry>, online: bool, tip: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let Some(screen) = NSScreen::mainScreen(mtm) else {
+    // 图标放在哪块屏、哪个横坐标（记住的位置连同它所在的屏一起读，见 [`place`]）
+    let Some((screen, x)) = place(mtm) else {
         return;
     };
     let frame = screen.frame();
-    // 菜单栏右侧区（刘海右边）的最左边。没有刘海时这个区域是空的，退回到屏幕左边
-    let right = screen.auxiliaryTopRightArea();
-    let left = if right.size.width > 0.0 {
-        right.origin.x
-    } else {
-        frame.origin.x
-    };
-    let x = match saved_x() {
-        Some(v) => v.clamp(left, frame.origin.x + frame.size.width - ICON - 60.0),
-        None => left + 4.0,
-    };
     let y = frame.origin.y + frame.size.height - ICON - MARGIN;
     let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(ICON, ICON));
 
@@ -328,16 +321,95 @@ fn save_x(view: &IconView) {
         return;
     };
     let x = w.frame().origin.x;
-    NSUserDefaults::standardUserDefaults()
-        .setDouble_forKey(x, &NSString::from_str(POS_KEY));
+    let defaults = NSUserDefaults::standardUserDefaults();
+    defaults.setDouble_forKey(x, &NSString::from_str(POS_KEY));
+    // 横坐标是全局坐标：得连"在哪块屏上"一起记，否则换屏后 y 按主屏算、x 却是另一块屏的，
+    // 图标会飘到别的屏幕上去（见 [`place`]）
+    if let Some(screen) = w.screen() {
+        defaults.setInteger_forKey(screen.CGDirectDisplayID() as NSInteger, &NSString::from_str(SCREEN_KEY));
+    }
 }
 
 /// 上次记住的位置
 fn saved_x() -> Option<f64> {
     let defaults = NSUserDefaults::standardUserDefaults();
     let key = NSString::from_str(POS_KEY);
-    if defaults.objectForKey(&key).is_none() {
-        return None;
-    }
+    defaults.objectForKey(&key)?;
     Some(defaults.doubleForKey(&key))
+}
+
+/// 上次记住位置时所在的显示器（`CGDirectDisplayID`）；没记过就是 `None`
+fn saved_screen() -> Option<u32> {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str(SCREEN_KEY);
+    defaults.objectForKey(&key)?;
+    Some(defaults.integerForKey(&key) as u32)
+}
+
+/// 按显示器编号找屏幕（编号是 `CGDirectDisplayID`，拔掉再插回来还是同一个）
+fn screen_with_id(mtm: MainThreadMarker, id: u32) -> Option<Retained<NSScreen>> {
+    let screens = NSScreen::screens(mtm);
+    (0..screens.count()).find_map(|i| {
+        let s = screens.objectAtIndex(i);
+        (s.CGDirectDisplayID() == id).then_some(s)
+    })
+}
+
+/// 主屏（菜单栏所在的那块屏）。
+///
+/// 不能用 [`NSScreen::mainScreen`]：它返回的是**当前有键盘焦点的窗口所在的那块屏**
+/// （SDK 头文件原文 "Screen with key window"），焦点在哪块屏它就返回哪块。
+/// 拿它当"主屏"算回退位置，图标就会跟着焦点跑到别的屏上去——这正是原来那个 bug 的根源。
+/// `NSScreen::screens` 的第一个才是零号屏（头文件原文 "first one is zero screen"），
+/// 它跟焦点无关，位置固定。
+fn primary_screen(mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
+    let screens = NSScreen::screens(mtm);
+    (screens.count() > 0).then(|| screens.objectAtIndex(0))
+}
+
+/// 图标放在哪块屏的哪个横坐标上。
+///
+/// 记住的横坐标是**全局坐标**，得和它当时所在的屏配对使用：以前只记 x，y 一律按主屏算，
+/// 多屏环境下（x 落在另一块屏的范围里）图标就会飘到那块屏上，用户在自己屏幕上找不到它。
+/// 现在连屏一起记：屏还在就放回原处，屏不在了（拔掉了）就回到主屏的默认位置。
+fn place(mtm: MainThreadMarker) -> Option<(Retained<NSScreen>, f64)> {
+    let main = primary_screen(mtm)?;
+    let saved = saved_x().zip(saved_screen());
+    let Some((x, id)) = saved else {
+        let x = default_x(&main);
+        return Some((main, x));
+    };
+    match screen_with_id(mtm, id) {
+        Some(screen) => {
+            let x = clamp_x(&screen, x);
+            Some((screen, x))
+        }
+        // 那块屏不在了：x 对现在的屏幕没有意义，回主屏的默认位置
+        None => {
+            warn!(display = id, "the screen the icon was on is gone; moving it back to the main screen");
+            let x = default_x(&main);
+            Some((main, x))
+        }
+    }
+}
+
+/// 这块屏上图标能放的最左边：菜单栏右侧区（刘海右边）的最左边；没有刘海时退回到屏幕左边
+fn left_edge(screen: &NSScreen) -> f64 {
+    let right = screen.auxiliaryTopRightArea();
+    if right.size.width > 0.0 {
+        right.origin.x
+    } else {
+        screen.frame().origin.x
+    }
+}
+
+/// 默认位置：紧挨着菜单栏右侧区的左边
+fn default_x(screen: &NSScreen) -> f64 {
+    left_edge(screen) + 4.0
+}
+
+/// 把横坐标收进这块屏的菜单栏范围里（右边给系统图标留 60pt）
+fn clamp_x(screen: &NSScreen, x: f64) -> f64 {
+    let frame = screen.frame();
+    x.clamp(left_edge(screen), frame.origin.x + frame.size.width - ICON - 60.0)
 }
