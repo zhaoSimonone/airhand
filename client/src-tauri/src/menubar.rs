@@ -9,6 +9,7 @@
 //! （位置会记住，下次启动还在那儿）。
 
 use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
@@ -32,6 +33,8 @@ const ICON: f64 = 18.0;
 const MARGIN: f64 = 2.0;
 /// 拖动超过这么多点就算挪位置，不弹菜单
 const DRAG_THRESHOLD: f64 = 3.0;
+/// 多久看一眼图标是不是还在该在的地方（见 [`revalidate`]）
+const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// 记住图标横坐标的偏好名
 const POS_KEY: &str = "AirhandMenuBarX";
 /// 记住位置时所在的显示器（`CGDirectDisplayID`）的偏好名
@@ -47,6 +50,8 @@ struct Ivars {
     pressed: Cell<Option<(NSPoint, NSPoint)>>,
     /// 按下之后鼠标挪了多远
     moved: Cell<f64>,
+    /// 用户自己拖过位置：拖过之后不再强行把图标按回菜单栏那一行
+    dragged: Cell<bool>,
 }
 
 define_class!(
@@ -108,6 +113,7 @@ define_class!(
             iv.pressed.set(None);
             if moved >= DRAG_THRESHOLD {
                 // 拖动过：只是挪位置，记下来
+                iv.dragged.set(true);
                 save_x(self);
                 return;
             }
@@ -122,11 +128,18 @@ define_class!(
 // 当前的小窗（只在主线程用）
 thread_local! {
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    /// 定时检查（见 [`watch`]）只开一次
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
 }
+
+/// 屏幕布局的"指纹"（见 [`layout_signature`]）：每块屏的编号 + 位置和大小（取整）
+type Layout = Vec<(u32, i64, i64, i64, i64)>;
 
 struct Overlay {
     window: Retained<NSPanel>,
     icon: Retained<IconView>,
+    /// 上次摆的时候屏幕布局是什么样
+    layout: RefCell<Layout>,
 }
 
 /// 建菜单栏里的小窗（主线程）。
@@ -168,6 +181,7 @@ pub fn create(app: &AppHandle, menu: Menu<Wry>, online: bool, tip: &str) {
         app: app.clone(),
         pressed: Cell::new(None),
         moved: Cell::new(0.0),
+        dragged: Cell::new(false),
     };
     // 用 NSImageView 的初始化（图标就是图片视图）
     let icon: Retained<IconView> = unsafe {
@@ -181,10 +195,15 @@ pub fn create(app: &AppHandle, menu: Menu<Wry>, online: bool, tip: &str) {
     panel.orderFrontRegardless();
 
     OVERLAY.with(|o| {
-        *o.borrow_mut() = Some(Overlay { window: panel, icon });
+        *o.borrow_mut() = Some(Overlay {
+            window: panel,
+            icon,
+            layout: RefCell::new(layout_signature(mtm)),
+        });
     });
     set_icon(online);
     set_tip(tip);
+    watch(app);
 }
 
 /// 换图标、换菜单（主线程）。
@@ -412,4 +431,115 @@ fn default_x(screen: &NSScreen) -> f64 {
 fn clamp_x(screen: &NSScreen, x: f64) -> f64 {
     let frame = screen.frame();
     x.clamp(left_edge(screen), frame.origin.x + frame.size.width - ICON - 60.0)
+}
+
+/// 屏幕布局的"指纹"：每块屏的编号 + 位置和大小（取整）。
+///
+/// 变了就说明拔插了显示器、改了分辨率或者重新排了位置，图标得重新摆。
+fn layout_signature(mtm: MainThreadMarker) -> Layout {
+    let screens = NSScreen::screens(mtm);
+    (0..screens.count())
+        .map(|i| {
+            let s = screens.objectAtIndex(i);
+            let f = s.frame();
+            (
+                s.CGDirectDisplayID(),
+                f.origin.x as i64,
+                f.origin.y as i64,
+                f.size.width as i64,
+                f.size.height as i64,
+            )
+        })
+        .collect()
+}
+
+/// 图标是不是正贴在某块屏的菜单栏那一行上
+fn on_menu_bar(mtm: MainThreadMarker, origin: NSPoint) -> bool {
+    let screens = NSScreen::screens(mtm);
+    (0..screens.count()).any(|i| {
+        let f = screens.objectAtIndex(i).frame();
+        let top = f.origin.y + f.size.height - ICON - MARGIN;
+        (origin.y - top).abs() < 1.0
+            && origin.x >= f.origin.x
+            && origin.x + ICON <= f.origin.x + f.size.width
+    })
+}
+
+/// 图标是不是还落在某块屏里（屏拔掉了、坐标落在屏幕外都算不在）
+fn on_some_screen(mtm: MainThreadMarker, origin: NSPoint) -> bool {
+    let screens = NSScreen::screens(mtm);
+    (0..screens.count()).any(|i| {
+        let f = screens.objectAtIndex(i).frame();
+        origin.x >= f.origin.x
+            && origin.x + ICON <= f.origin.x + f.size.width
+            && origin.y >= f.origin.y
+            && origin.y + ICON <= f.origin.y + f.size.height
+    })
+}
+
+/// 图标不在该在的地方了就重新摆（主线程）。
+///
+/// 两种情况：
+/// * 屏幕布局变了（拔插显示器、改分辨率、重新排列）——图标可能留在已经不存在的坐标上；
+/// * 布局没变，但图标不在菜单栏那一行上。显示器切换的瞬间 `NSScreen` 报的几何数据
+///   是半成品，`create()` 读到它就会把图标摆到屏幕中间去（2026-12-11 遇到过一次：
+///   图标停在 y=834，用户在自己屏幕上怎么都找不到）。
+///
+/// 用户自己拖过的位置不按回去——除非它已经落在屏幕外了。
+fn revalidate() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    OVERLAY.with(|o| {
+        let o = o.borrow();
+        let Some(overlay) = o.as_ref() else {
+            return;
+        };
+        let iv = overlay.icon.ivars();
+        // 用户正按着图标拖，别跟他抢
+        if iv.pressed.get().is_some() {
+            return;
+        }
+        let origin = overlay.window.frame().origin;
+        let layout = layout_signature(mtm);
+        let changed = *overlay.layout.borrow() != layout;
+        if !changed && on_menu_bar(mtm, origin) {
+            return;
+        }
+        // 布局没变、图标只是被拖到了别处：那是用户自己放的，不动它
+        if !changed && iv.dragged.get() && on_some_screen(mtm, origin) {
+            return;
+        }
+        tracing::info!(
+            x = origin.x,
+            y = origin.y,
+            layout_changed = changed,
+            "menu bar icon: 位置不对，重新摆"
+        );
+        iv.dragged.set(false);
+        overlay.layout.replace(layout);
+        let Some((screen, x)) = place(mtm) else {
+            return;
+        };
+        let frame = screen.frame();
+        let y = frame.origin.y + frame.size.height - ICON - MARGIN;
+        overlay.window.setFrameOrigin(NSPoint::new(x, y));
+    });
+}
+
+/// 定时检查图标的位置（只开一次）。
+///
+/// 没有监听 `NSApplicationDidChangeScreenParametersNotification`：那个通知只在切换
+/// 那一刻发一次，此时 `NSScreen` 报的还是半成品数据，照着它重摆一样会摆歪。
+/// 定时看一眼更省事，过渡期间摆歪的位置也能顺带纠正。
+fn watch(app: &AppHandle) {
+    if WATCHING.replace(true) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(WATCH_INTERVAL);
+        // NSScreen 只能在主线程上读
+        let _ = app.run_on_main_thread(revalidate);
+    });
 }
