@@ -9,6 +9,8 @@ const FRAME_SAMPLES = 960;
 export const OPUS: AudioDecoderConfig = { codec: "opus", sampleRate: SAMPLE_RATE, numberOfChannels: CHANNELS };
 
 export class AudioStream {
+  /** 交给解码器的声音包数（界面显示用：声音有没有到本机） */
+  packets = 0;
   /** 音频线程的端口；null = 不播放（收到的包丢掉） */
   private port: MessagePort | null = null;
   private decoder: AudioDecoder | null = null;
@@ -41,6 +43,7 @@ export class AudioStream {
 
   push(start: boolean, hostUs: number, data: Uint8Array) {
     if (!this.port) return;
+    this.packets++;
     if (!this.decoder || this.decoder.state === "closed") this.openDecoder();
     const dec = this.decoder;
     // 解码跟不上（几乎不会发生）：丢掉积压，重新开始

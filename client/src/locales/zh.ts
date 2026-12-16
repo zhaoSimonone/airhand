@@ -246,8 +246,10 @@ export default {
 
   // 声音 / 音画同步提示
   "audio.muted": "已静音，被控端停止采集声音",
-  "audio.jitter": "抖动缓冲 {ms} ms",
+  "audio.jitter": "抖动缓冲 {ms} ms，已收到 {packets} 包",
   "audio.remote": "对方电脑正在播放的声音",
+  "audio.clickToStart": "点一下画面，开始播放对方的声音",
+  "audio.notPlayed": "已收到 {packets} 包声音，但都没能送进播放通道",
   "sync.needSound": "需要先打开声音",
   "sync.waiting": "等待对方播放声音后开始测量",
   "sync.audioLate": "未同步：声音比画面晚约 {ms} ms",
@@ -330,6 +332,7 @@ export default {
   "notice.h264Undecodable": "本机无法解码 H.264 画面",
   "notice.codecFallback": "本机无法解码 {codec} 画面，已改用 {to}",
   "notice.noOpus": "本机不支持 Opus 解码，无法播放远程声音",
+  "notice.audioWorklet": "本机的音频线程没能启动，远程声音放不出来。重启 Airhand 再试",
   "notice.iosViewOnly": "对方是 iPhone / iPad：iOS 不允许别的应用操作它，只能看不能操作",
   "notice.androidNoInput": "对方手机没有开启 Airhand 的“远程操作”（无障碍服务），只能看不能操作。需要手机的主人在 Airhand 的“共享本机”页里开启",
   "notice.fileError": "“{name}”传不了：{reason}",

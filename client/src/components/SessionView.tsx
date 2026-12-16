@@ -852,8 +852,13 @@ function ScaleMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
 function audioHint(s: RemoteSession): string {
   if (!s.audioEnabled) return t("audio.muted");
   if (s.audioError !== null) return t("notice.audioFailed", { detail: s.audioError });
-  const st = s.audio.stats;
-  return st ? t("audio.jitter", { ms: Math.round(st.targetMs) }) : t("audio.remote");
+  const a = s.audio;
+  if (a.failed) return t("notice.audioWorklet");
+  const st = a.stats;
+  // 没有统计 = 音频线程没在跑：浏览器还没允许出声时提示点一下画面
+  if (!st) return a.state === "suspended" ? t("audio.clickToStart") : t("audio.remote");
+  if (s.audioPackets > 0 && st.pushed === 0) return t("audio.notPlayed", { packets: s.audioPackets });
+  return t("audio.jitter", { ms: Math.round(st.targetMs), packets: s.audioPackets });
 }
 
 /** 麦克风打开了、但声音没发过去（本机采集不了，或者对方现在接不了） */

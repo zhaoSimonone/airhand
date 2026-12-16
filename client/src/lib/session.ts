@@ -146,6 +146,8 @@ export class RemoteSession {
   private dismissedTips = new Set<TipKind>();
   /** 被控端为什么采集不到声音（英文技术信息）；正常、或者没开声音时为 null */
   audioError: string | null = null;
+  /** 收到的声音包数（Worker 每秒报一次）：声音有没有到本机 */
+  audioPackets = 0;
   settings: QualitySettings;
   scaleMode: ScaleMode = "fit";
   /** 双向同步剪贴板文本 */
@@ -314,9 +316,10 @@ export class RemoteSession {
       recovered: () => {
         if (this.notice?.kind === "h264Undecodable") { this.notice = null; this.emit(); }
       },
-      stats: (decodeMs, sync) => {
+      stats: (decodeMs, sync, audioPackets) => {
         this.decodeMs = decodeMs;
         this.videoSync = sync;
+        this.audioPackets = audioPackets;
       },
     });
     this.input = this.newInput(this.screen, (x, y) => this.locate(x, y));
@@ -326,6 +329,10 @@ export class RemoteSession {
     this.audio.onClock = (hostUs, localMs, appliedMs) => this.view.audioClock(hostUs, localMs, appliedMs);
     this.audio.onUnsupported = () => {
       this.notice = { kind: "noOpus" };
+      this.emit();
+    };
+    this.audio.onFailed = () => {
+      this.notice = { kind: "audioWorklet" };
       this.emit();
     };
     // 本机的麦克风没了（拔掉了）：关掉，再打开时重新找

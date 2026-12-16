@@ -53,6 +53,8 @@ export interface JitterStats {
   extraMs: number;
   underruns: number;
   skips: number;
+  /** 写进来的包数：声音有没有到音频线程（界面显示用） */
+  pushed: number;
 }
 
 /** 正在播放的声音对应被控端的哪一刻 */
@@ -106,6 +108,7 @@ export class JitterBuffer {
 
   underruns = 0;
   skips = 0;
+  pushed = 0;
 
   constructor(inRate: number, outRate: number, channels = 2) {
     this.perMs = inRate / 1000;
@@ -134,6 +137,7 @@ export class JitterBuffer {
       extraMs: this.extra / this.perMs,
       underruns: this.underruns,
       skips: this.skips,
+      pushed: this.pushed,
     };
   }
 
@@ -212,6 +216,7 @@ export class JitterBuffer {
     if (planes.length === 0) return;
     let n = planes[0].length;
     if (n === 0) return;
+    this.pushed++;
     if (this.starved) {
       this.starved = false;
       if (!start) {

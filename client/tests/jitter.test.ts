@@ -307,3 +307,12 @@ test("额外延迟：小幅增加靠减速追上，大幅增加停顿一次补�
   assert.ok(Math.abs(back - base) < 10, `恢复后延迟 ${back - base}`);
   assert.ok(jb.skips > skipsBefore, "大幅减少时应直接跳过");
 });
+
+test("统计里记着收到的包数：界面用它判断声音有没有到音频线程", () => {
+  const jb = new JitterBuffer(RATE, RATE, 2);
+  const planes = packets(1)[0].planes;
+  jb.push(planes, true);
+  jb.push([], false);
+  jb.push([new Float32Array(0)], false);
+  assert.equal(jb.stats().pushed, 1);
+});

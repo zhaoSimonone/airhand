@@ -11,6 +11,8 @@ export type LocalNotice =
   | { kind: "h264Undecodable" }
   | { kind: "codecFallback"; codec: string; to: string }
   | { kind: "noOpus" }
+  /** 本机的音频线程建不起来（见 audio.ts）：远程声音放不出来 */
+  | { kind: "audioWorklet" }
   /** 对方是 Android 手机，没有开启 Airhand 的"远程操作"（被控端发来的 missingPermissions） */
   | { kind: "androidNoInput" }
   /** 对方是 iPhone / iPad：iOS 不允许别的应用操作它，只能看 */

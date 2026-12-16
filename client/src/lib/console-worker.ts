@@ -65,8 +65,8 @@ export type FromWorker =
   | { t: "size"; id: number; stream: number; w: number; h: number }
   | { t: "undecodable"; id: number; codec: Codec }
   | { t: "recovered"; id: number }
-  /** 约每秒一次：平均解码耗时（最慢的一路）、音画同步 */
-  | { t: "stats"; id: number; decodeMs: number; sync: AvSyncStats }
+  /** 约每秒一次：平均解码耗时（最慢的一路）、音画同步、收到的声音包数 */
+  | { t: "stats"; id: number; decodeMs: number; sync: AvSyncStats; audioPackets: number }
   /** 被控端复制的文件的一块（回答 remoteRead 的 req）：err 是 FileError 的编号，0xffffffff 是没有错误 */
   | { t: "fileData"; req: number; err: number; data: Uint8Array };
 
@@ -387,6 +387,6 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
 
 setInterval(() => {
   for (const v of views.values()) {
-    if (v.chan) post({ t: "stats", id: v.id, decodeMs: v.decodeMs, sync: v.sync.stats() });
+    if (v.chan) post({ t: "stats", id: v.id, decodeMs: v.decodeMs, sync: v.sync.stats(), audioPackets: v.audio.packets });
   }
 }, STATS_MS);
