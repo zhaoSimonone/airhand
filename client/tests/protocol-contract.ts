@@ -72,7 +72,8 @@ export const contract = {
     },
     {
       "cmd": "clipboardSync",
-      "enabled": false,
+      "recv": false,
+      "send": true,
       "sid": 3
     },
     {

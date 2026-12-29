@@ -499,8 +499,8 @@ pub(super) enum Mode {
     Desktop {
         /// 远端→本机 与 本机→远端 共用同一个同步状态，用来抑制回声
         clip: Arc<std::sync::Mutex<Box<dyn ClipboardSync>>>,
-        /// 是否同步剪贴板（界面可随时切换）
-        enabled: Arc<AtomicBool>,
+        /// 剪贴板往哪边同步（两个方向分别开关，界面可随时切换）
+        switch: Arc<super::ClipboardSwitch>,
     },
     Browser,
 }
@@ -547,7 +547,7 @@ pub(super) async fn run(
     let video_direct = Arc::new(AtomicBool::new(false));
     info!(sid, "session started");
     let local_clip = match mode {
-        Mode::Desktop { clip, enabled } => Some((clip, enabled)),
+        Mode::Desktop { clip, switch } => Some((clip, switch)),
         Mode::Browser => None,
     };
     // 控制通道：每一帧写进中转（完整的一份），直连通着的话也从直连发一份（见 crate::direct）。
@@ -712,8 +712,8 @@ pub(super) async fn run(
                     // 文字取代被控端之前公告的文件
                     files_in.remote_cleared();
                     match &clip_in {
-                        Some((clip, enabled)) => {
-                            if enabled.load(Ordering::Relaxed) {
+                        Some((clip, switch)) => {
+                            if switch.recv.load(Ordering::Relaxed) {
                                 clip.lock().unwrap().apply(text);
                             }
                         }
@@ -726,11 +726,11 @@ pub(super) async fn run(
                     if let Some(offer) = files_in.handle(m) {
                         *remote.lock().unwrap() = Some(offer.clone());
                         match &clip_in {
-                            Some((clip, enabled)) => {
-                                if enabled.load(Ordering::Relaxed) {
+                            Some((clip, switch)) => {
+                                if switch.recv.load(Ordering::Relaxed) {
                                     clip.lock().unwrap().apply_files(offer);
                                 } else {
-                                    // 不同步剪贴板：不放进本机剪贴板，但别让被控端一直等
+                                    // 不接收被控端的剪贴板：不放进本机剪贴板，但别让被控端一直等
                                     offer.ready();
                                 }
                             }
@@ -869,7 +869,7 @@ pub(super) async fn run(
     let repeater = async move { feedback.run_repeats().await };
 
     let clipper = async move {
-        let Some((clip, enabled)) = local_clip else {
+        let Some((clip, switch)) = local_clip else {
             // 网页版：浏览器自己读剪贴板
             return std::future::pending().await;
         };
@@ -881,7 +881,7 @@ pub(super) async fn run(
             let got = clip.lock().unwrap().poll();
             // 关闭同步时也要消费变化，否则重新打开时会把旧内容发过去
             let Some(got) = got else { continue };
-            if !enabled.load(Ordering::Relaxed) {
+            if !switch.send.load(Ordering::Relaxed) {
                 continue;
             }
             match got {

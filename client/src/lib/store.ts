@@ -104,6 +104,33 @@ export function loadScrollStyle(): ScrollStyle {
   }
 }
 
+const CLIPBOARD_SEND_KEY = "airhand.clipboardSend";
+const CLIPBOARD_RECV_KEY = "airhand.clipboardRecv";
+
+/** 本机（控制端）复制的剪贴板发给被控端（读不到就是打开） */
+export function loadClipboardSend(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CLIPBOARD_SEND_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** 把被控端复制的剪贴板放进本机剪贴板（读不到就是打开） */
+export function loadClipboardRecv(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CLIPBOARD_RECV_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** 记下剪贴板同步的两个方向（之后连别的电脑也按这个来） */
+export function saveClipboardSync(send: boolean, recv: boolean) {
+  saveLocal(CLIPBOARD_SEND_KEY, send ? "1" : "0");
+  saveLocal(CLIPBOARD_RECV_KEY, recv ? "1" : "0");
+}
+
 /** 记下这台电脑的显示偏好 */
 function saveLocal(key: string, value: string) {
   try {

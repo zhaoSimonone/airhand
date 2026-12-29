@@ -155,13 +155,34 @@ pub trait ClipboardSync: Send + 'static {
     }
 }
 
+/// 剪贴板往哪边同步（两个方向分别开关，界面随时可切换）。
+///
+/// 被控端可能不是人在操作（自动化脚本在跑），它复制的东西不该无条件盖掉控制端的剪贴板：
+/// 只要 `recv` 关掉，被控端复制的就只留在被控端。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardFlags {
+    /// 本机（控制端）复制的 → 发给被控端
+    pub send: bool,
+    /// 被控端复制的 → 放进本机剪贴板
+    pub recv: bool,
+}
+
+/// 一个会话的剪贴板同步开关（桌面版：两个方向分别控制，界面随时可切换）
+#[derive(Debug)]
+struct ClipboardSwitch {
+    /// 本机（控制端）→ 被控端
+    send: AtomicBool,
+    /// 被控端 → 本机（控制端）
+    recv: AtomicBool,
+}
+
 /// 控制台在哪里。
 pub enum Frontend {
     /// 桌面控制台：本服务同步这台电脑的剪贴板
     Desktop {
         clipboard: Box<dyn ClipboardSync>,
-        /// 是否同步剪贴板（之后可用 [`Command::ClipboardSync`] 切换）
-        sync: bool,
+        /// 剪贴板往哪边同步（之后可用 [`Command::ClipboardSync`] 切换）
+        sync: ClipboardFlags,
     },
     /// 剪贴板由界面自己同步（网页控制台的浏览器、Android）：被控端复制的文本作为
     /// [`SessionEvent::Clipboard`] 交给界面，界面复制的文本用 [`Command::Clipboard`] 发给被控端。
@@ -227,10 +248,13 @@ pub enum Command {
         sid: u32,
         text: String,
     },
-    /// 打开 / 关闭剪贴板同步（桌面版：由本服务同步这台电脑的剪贴板）
+    /// 打开 / 关闭剪贴板同步的两个方向（桌面版：由本服务同步这台电脑的剪贴板）
     ClipboardSync {
         sid: u32,
-        enabled: bool,
+        /// 本机（控制端）复制的 → 发给被控端
+        send: bool,
+        /// 被控端复制的 → 放进本机剪贴板
+        recv: bool,
     },
     /// 界面这边的剪贴板换成了文字以外的东西、清空了（网页版、Android：界面自己读剪贴板）：之前公告的文件不再是最新的
     /// （公告文件见 [`ControllerService::offer_files`]）
@@ -320,8 +344,8 @@ struct SessionHandle {
     /// 大块通道（剪贴板）：编码好的消息
     bulk: mpsc::Sender<Bytes>,
     task: AbortHandle,
-    /// 桌面版：是否同步剪贴板
-    clipboard: Option<Arc<AtomicBool>>,
+    /// 桌面版：剪贴板同步的两个方向
+    clipboard: Option<Arc<ClipboardSwitch>>,
     /// 每一路画面的帧什么时候到的：确认时带上（见 [`session::Arrivals`]）
     arrivals: Arc<Mutex<Vec<session::Arrivals>>>,
     /// 画面确认（控制数据报）
@@ -522,12 +546,15 @@ impl ControllerService {
         });
         let (mode, clipboard) = match frontend {
             Frontend::Desktop { clipboard, sync } => {
-                let enabled = Arc::new(AtomicBool::new(sync));
+                let switch = Arc::new(ClipboardSwitch {
+                    send: AtomicBool::new(sync.send),
+                    recv: AtomicBool::new(sync.recv),
+                });
                 let mode = session::Mode::Desktop {
                     clip: Arc::new(Mutex::new(clipboard)),
-                    enabled: enabled.clone(),
+                    switch: switch.clone(),
                 };
-                (mode, Some(enabled))
+                (mode, Some(switch))
             }
             Frontend::Browser => (session::Mode::Browser, None),
         };
@@ -631,12 +658,13 @@ impl ControllerService {
                 send_clipboard(&s.bulk, text);
                 return Ok(());
             }
-            Command::ClipboardSync { sid, enabled } => {
+            Command::ClipboardSync { sid, send, recv } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
                 // 网页版、Android 没有这个开关：剪贴板由界面自己决定发不发
                 if let Some(c) = &s.clipboard {
-                    c.store(enabled, Ordering::Relaxed);
+                    c.send.store(send, Ordering::Relaxed);
+                    c.recv.store(recv, Ordering::Relaxed);
                 }
                 return Ok(());
             }

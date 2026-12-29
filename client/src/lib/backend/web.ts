@@ -3,16 +3,28 @@
 // 会话和桌面版一样走 WebSocket（console.ts），连的是同一个端口的 `/ws`。网页版自己的：
 // * 剪贴板在浏览器里同步（navigator.clipboard），规则与桌面版相同：只同步连接之后的变化，并抑制回声；
 // * 没有被控端模式、托盘和窗口；"我的设备"不保存。
-import type { AppInfo, Backend, Command, ConnectOptions, Mode, Problem, SessionEvent, SessionInfo } from "../api";
+import type {
+  AppInfo,
+  Backend,
+  ClipboardFlags,
+  Command,
+  ConnectOptions,
+  Mode,
+  Problem,
+  SessionEvent,
+  SessionInfo,
+} from "../api";
 import { ConsoleLink, type MediaView } from "../console";
 import { getLang } from "../i18n";
 
-/** 一个会话的剪贴板同步 */
+/** 一个会话的剪贴板同步（两个方向分别开关，见 [`ClipboardFlags`]） */
 interface Clip {
   /** connect 返回之后才知道 */
   sid: number | null;
-  /** 是否同步 */
-  enabled: boolean;
+  /** 本机（控制端）复制的 → 发给被控端 */
+  send: boolean;
+  /** 被控端复制的 → 放进本机剪贴板 */
+  recv: boolean;
   /** 双方已经一致的剪贴板文本；null 表示还没读到过本机剪贴板（第一次读到的内容不发送） */
   synced: string | null;
 }
@@ -63,9 +75,9 @@ class WebConsole extends ConsoleLink implements Backend {
     opts: ConnectOptions,
     view: MediaView,
     onEvent: (ev: SessionEvent) => void,
-    clipboard: boolean,
+    clipboard: ClipboardFlags,
   ): Promise<SessionInfo> {
-    const clip: Clip = { sid: null, enabled: clipboard, synced: this.clipSeen };
+    const clip: Clip = { sid: null, send: clipboard.send, recv: clipboard.recv, synced: this.clipSeen };
     this.clips.add(clip);
     const events = (ev: SessionEvent) => {
       if (ev.type === "clipboard") return this.remoteClipboard(clip, ev.text);
@@ -84,7 +96,7 @@ class WebConsole extends ConsoleLink implements Backend {
 
   /** 剪贴板同步的开关在浏览器里 */
   override command(c: Command): Promise<void> {
-    if (c.cmd === "clipboardSync") return this.clipboardSync(c.sid, c.enabled);
+    if (c.cmd === "clipboardSync") return this.clipboardSync(c.sid, c.send, c.recv);
     if (c.cmd === "disconnect") for (const clip of this.clips) if (clip.sid === c.sid) this.clips.delete(clip);
     return super.command(c);
   }
@@ -141,7 +153,7 @@ class WebConsole extends ConsoleLink implements Backend {
 
   /** 被控端复制了文本 */
   private remoteClipboard(clip: Clip, text: string) {
-    if (!clip.enabled) return;
+    if (!clip.recv) return;
     clip.synced = text;
     void this.writeClipboard(text);
   }
@@ -158,7 +170,7 @@ class WebConsole extends ConsoleLink implements Backend {
     try {
       if (document.hasFocus()) await this.flushClipboard();
       if (this.clipToWrite !== null || this.clipWriteTask !== null) return;
-      if (![...this.clips].some((c) => c.enabled && c.sid !== null)) return;
+      if (![...this.clips].some((c) => c.send && c.sid !== null)) return;
       const revision = this.clipRevision;
       const text = await this.readClipboard(ask);
       // 读取期间收到远端更新：这个读结果属于更早的状态，不能回传。
@@ -170,7 +182,7 @@ class WebConsole extends ConsoleLink implements Backend {
         } else if (c.sid !== null && c.synced !== text) {
           // 关闭同步的会话也要记下，否则重新打开时会把旧内容发过去
           c.synced = text;
-          if (c.enabled) void super.command({ cmd: "clipboard", sid: c.sid, text }).catch(() => {});
+          if (c.send) void super.command({ cmd: "clipboard", sid: c.sid, text }).catch(() => {});
         }
       }
     } finally {
@@ -178,12 +190,13 @@ class WebConsole extends ConsoleLink implements Backend {
     }
   }
 
-  private async clipboardSync(sid: number, enabled: boolean) {
+  private async clipboardSync(sid: number, send: boolean, recv: boolean) {
     const clip = [...this.clips].find((c) => c.sid === sid);
     if (!clip) return;
-    clip.enabled = enabled;
-    if (enabled) {
-      // 用户刚打开同步：这时可以请求读剪贴板的权限。现有内容不发送，只同步之后的变化
+    clip.send = send;
+    clip.recv = recv;
+    if (send) {
+      // 用户刚打开发送：这时可以请求读剪贴板的权限。现有内容不发送，只同步之后的变化
       const revision = this.clipRevision;
       const text = await this.readClipboard(true);
       if (revision === this.clipRevision && this.clipToWrite === null && text !== null) {

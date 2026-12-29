@@ -89,7 +89,7 @@ test("a local read started before a remote update cannot echo stale content", as
   const read = deferred();
   const started = deferred();
   const { backend, commands } = harness(async () => {});
-  backend.clips.add({ sid: 7, enabled: true, synced: "initial" });
+  backend.clips.add({ sid: 7, send: true, recv: true, synced: "initial" });
   backend.readClipboard = async () => { started.resolve(); await read.promise; return "old local text"; };
   const polling = backend.syncClipboard(false);
   await started.promise;
@@ -104,7 +104,7 @@ test("the remote clipboard goes to the browser, local changes go to sessions tha
   const writes: string[] = [];
   const { backend, commands, link } = harness(async (text) => { writes.push(text); });
   const events: any[] = [];
-  const info = await backend.connect("123456", {}, {}, (ev: any) => events.push(ev), true);
+  const info = await backend.connect("123456", {}, {}, (ev: any) => events.push(ev), { send: true, recv: true });
   assert.equal(info.sid, 7);
   // 被控端复制的文本：写进浏览器的剪贴板，不交给会话
   link.events!({ type: "clipboard", text: "from host" });
@@ -118,10 +118,23 @@ test("the remote clipboard goes to the browser, local changes go to sessions tha
   assert.deepEqual(commands.map((c) => JSON.parse(JSON.stringify(c))), [{ cmd: "clipboard", sid: 7, text: "from browser" }]);
 
   // 关掉同步：之后的变化不发
-  await backend.command({ cmd: "clipboardSync", sid: 7, enabled: false });
+  await backend.command({ cmd: "clipboardSync", sid: 7, send: false, recv: false });
   backend.readClipboard = async () => "again";
   await backend.syncClipboard(false);
   assert.equal(commands.length, 1);
+
+  // 只关掉"接收被控端"：被控端复制的不再写进来，这里复制的照发
+  await backend.command({ cmd: "clipboardSync", sid: 7, send: true, recv: false });
+  link.events!({ type: "clipboard", text: "host again" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(writes, ["from host"]);
+  backend.readClipboard = async () => "still sending";
+  await backend.syncClipboard(false);
+  assert.deepEqual(commands.map((c) => JSON.parse(JSON.stringify(c))).at(-1), {
+    cmd: "clipboard",
+    sid: 7,
+    text: "still sending",
+  });
 
   // 会话结束：不再管它
   link.events!({ type: "closed", reason: { kind: "hostEnded" }, retry: false });

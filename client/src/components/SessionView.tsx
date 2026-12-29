@@ -458,15 +458,15 @@ export function SessionView({ s }: { s: RemoteSession }) {
               onClick={() => toggleMenu("clipboard")}
             >
               <IconClipboard size={17} />
-              {s.clipboardSync && <span className="tb-dot" />}
+              {(s.clipboardSend || s.clipboardRecv) && <span className="tb-dot" />}
             </button>
             {menu === "clipboard" && (
               <Dropdown onClose={closeMenu}>
                 <label className="dd-item toggle">
                   <span>
-                    {t("session.clipSync")}
+                    {t("session.clipSend")}
                     <span className="muted small block">
-                      {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
+                      {t(api.kind === "web" ? "session.clipSendHintWeb" : "session.clipSendHint")}
                     </span>
                     <span className="muted small block">
                       {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
@@ -475,8 +475,22 @@ export function SessionView({ s }: { s: RemoteSession }) {
                   <input
                     type="checkbox"
                     className="switch"
-                    checked={s.clipboardSync}
-                    onChange={(e) => s.setClipboardSync(e.target.checked)}
+                    checked={s.clipboardSend}
+                    onChange={(e) => s.setClipboardSend(e.target.checked)}
+                  />
+                </label>
+                <label className="dd-item toggle">
+                  <span>
+                    {t("session.clipRecv")}
+                    <span className="muted small block">
+                      {t(api.kind === "web" ? "session.clipRecvHintWeb" : "session.clipRecvHint")}
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={s.clipboardRecv}
+                    onChange={(e) => s.setClipboardRecv(e.target.checked)}
                   />
                 </label>
                 <button

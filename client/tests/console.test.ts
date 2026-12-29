@@ -69,13 +69,21 @@ test("连接：先把 ch 绑到画面上再发 connect，回复之后告诉 Work
   assert.deepEqual(plain(h.posted.at(-1)), { t: "layout", id: view.id, stream: 1, area: null, enhance: "off" });
 
   const events: any[] = [];
-  const connected = h.link.connect("123456", opts, view, (ev: any) => events.push(ev), true);
+  const connected = h.link.connect("123456", opts, view, (ev: any) => events.push(ev), { send: true, recv: true });
   const bind = h.posted.findIndex((m) => m.t === "bind");
   const send = h.posted.findIndex((m) => m.t === "send");
   assert.ok(bind >= 0 && bind < send, "先绑定，会话的第一批数据可能比回复先到");
   const call = h.sent()[0];
-  // connect 命令：ConnectOptions 的字段原样带上，加上控制码、ch、剪贴板开关
-  assert.deepEqual(call, { id: call.id, cmd: "connect", ...opts, code: "123456", ch: h.posted[bind].ch, clipboard: true });
+  // connect 命令：ConnectOptions 的字段原样带上，加上控制码、ch、剪贴板往哪边同步
+  assert.deepEqual(call, {
+    id: call.id,
+    cmd: "connect",
+    ...opts,
+    code: "123456",
+    ch: h.posted[bind].ch,
+    clipboard: true,
+    clipboardRecv: true,
+  });
   const ch = call.ch;
 
   // 回复之前就到的事件

@@ -163,10 +163,13 @@ const en: Record<MsgKey, Msg> = {
   "session.shortcuts": "Send shortcut",
   "session.swapCtrlCommand": "Swap Ctrl and ⌘ Command",
   "session.clipboard": "Clipboard",
-  "session.clipSync": "Two-way clipboard sync",
-  "session.clipSyncHint": "Copied text shows up on the other side automatically",
-  "session.clipSyncHintWeb":
-    "Text copied on the remote computer is copied here. Text copied here is sent when you come back to this page (allow clipboard access when the browser asks)",
+  "session.clipSend": "Send this computer's clipboard to the remote",
+  "session.clipSendHint": "Text copied here shows up on the remote computer",
+  "session.clipSendHintWeb":
+    "Text copied here is sent to the remote computer (when you come back to this page; allow clipboard access when the browser asks)",
+  "session.clipRecv": "Receive the remote clipboard",
+  "session.clipRecvHint": "Text copied on the remote computer is placed on this computer's clipboard",
+  "session.clipRecvHintWeb": "Text copied on the remote computer is copied here",
   "session.clipType": "Type clipboard as keystrokes",
   "session.clipTypeHint": "For login boxes and other places that block pasting",
   "session.clipFilesHint": "Copied files paste over too: they're transferred when pasted (folders as well)",

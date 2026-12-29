@@ -52,7 +52,7 @@ import { bestCodec, codecUsable } from "./codec";
 import type { MediaView } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
-import { store } from "./store";
+import { store, loadClipboardSend, loadClipboardRecv, saveClipboardSync } from "./store";
 import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area, type EnhanceLevel } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
@@ -150,8 +150,10 @@ export class RemoteSession {
   audioPackets = 0;
   settings: QualitySettings;
   scaleMode: ScaleMode = "fit";
-  /** 双向同步剪贴板文本 */
-  clipboardSync = true;
+  /** 把本机（控制端）复制的剪贴板发给被控端（用户开关，默认打开，记在本机） */
+  clipboardSend = loadClipboardSend();
+  /** 把被控端复制的剪贴板放进本机剪贴板（用户开关，默认打开，记在本机） */
+  clipboardRecv = loadClipboardRecv();
   /** 播放远程声音（用户开关；实际只在当前查看的会话上播放） */
   audioEnabled = true;
   /** 音画同步开关（用户设置；实际只在播放声音时生效） */
@@ -441,7 +443,7 @@ export class RemoteSession {
         },
         this.view,
         onEvent,
-        this.clipboardSync,
+        { send: this.clipboardSend, recv: this.clipboardRecv },
       );
     } catch (e) {
       // A Closed event already decided whether to retry. An old failure must
@@ -1502,20 +1504,35 @@ export class RemoteSession {
     if (name !== undefined) this.popouts.get(name)?.popout.focus();
   }
 
-  setClipboardSync(v: boolean) {
-    this.clipboardSync = v;
-    if (this.sid !== null) this.command({ cmd: "clipboardSync", sid: this.sid, enabled: v });
+  /** 本机（控制端）→ 被控端：这里复制的发给对方 */
+  setClipboardSend(v: boolean) {
+    this.clipboardSend = v;
+    this.pushClipboardSync();
     this.emit();
+  }
+
+  /** 被控端 → 本机（控制端）：对方复制的放进这里的剪贴板。被控端可能是自动化在跑，不想被打扰就关掉 */
+  setClipboardRecv(v: boolean) {
+    this.clipboardRecv = v;
+    this.pushClipboardSync();
+    this.emit();
+  }
+
+  private pushClipboardSync() {
+    saveClipboardSync(this.clipboardSend, this.clipboardRecv);
+    if (this.sid !== null) {
+      this.command({ cmd: "clipboardSync", sid: this.sid, send: this.clipboardSend, recv: this.clipboardRecv });
+    }
   }
 
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────
 
   /**
-   * 这里复制的文件（粘贴、拖到画面上的）：公告给对方，它粘贴时才来取。剪贴板同步关着、还没连上时不发。
+   * 这里复制的文件（粘贴、拖到画面上的）：公告给对方，它粘贴时才来取。不发给被控端、还没连上时不发。
    * 返回公告了没有
    */
   offerFiles(files: LocalFiles): boolean {
-    if (this.sid === null || !this.clipboardSync) return false;
+    if (this.sid === null || !this.clipboardSend) return false;
     api.offerFiles(this.sid, files).catch((e) => {
       // 对方的版本旧，不支持剪贴板里的文件
       this.notice = { kind: "filesUnsupported" };

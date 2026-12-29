@@ -59,8 +59,8 @@ use tokio::task::JoinSet;
 use tracing::debug;
 
 use crate::controller::{
-    ClipboardSync, Command, ConnectOptions, ControllerService, Frontend, HostOnline, SessionEvent,
-    SessionUi, UiClosed,
+    ClipboardFlags, ClipboardSync, Command, ConnectOptions, ControllerService, Frontend, HostOnline,
+    SessionEvent, SessionUi, UiClosed,
 };
 use crate::files::{Provider, RemoteFile};
 use crate::net::Report;
@@ -186,13 +186,17 @@ fn file_message(req: u32, r: Result<&[u8], FileError>) -> Bytes {
 #[serde(tag = "cmd", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Call {
     AppInfo,
-    /// 连接被控端：`code`、`ch`、`clipboard`（桌面版：开始时是否同步剪贴板），加上 [`ConnectOptions`] 的字段
-    /// （重连凭证、记下的对方公钥、配对码、开始时的画质和声音，和 Android 一样）
+    /// 连接被控端：`code`、`ch`、`clipboard` / `clipboardRecv`（桌面版：开始时剪贴板往哪边同步），
+    /// 加上 [`ConnectOptions`] 的字段（重连凭证、记下的对方公钥、配对码、开始时的画质和声音，和 Android 一样）
     Connect {
         code: String,
         ch: u32,
+        /// 本机（控制端）复制的 → 发给被控端
         #[serde(default)]
         clipboard: bool,
+        /// 被控端复制的 → 放进本机剪贴板；不写时跟 `clipboard` 一样
+        #[serde(default)]
+        clipboard_recv: Option<bool>,
         #[serde(flatten)]
         opts: ConnectOptions,
     },
@@ -643,6 +647,7 @@ impl Console {
                 code,
                 ch,
                 clipboard,
+                clipboard_recv,
                 opts,
             } => {
                 // 顺便回收已经结束的
@@ -655,7 +660,11 @@ impl Console {
                 let frontend = match self.clipboard {
                     Some(new) => Frontend::Desktop {
                         clipboard: new(),
-                        sync: clipboard,
+                        sync: ClipboardFlags {
+                            send: clipboard,
+                            // 旧的控制台不带这个字段：按原来的双向同步
+                            recv: clipboard_recv.unwrap_or(clipboard),
+                        },
                     },
                     None => Frontend::Browser,
                 };
@@ -969,12 +978,17 @@ mod tests {
             code,
             ch,
             clipboard,
+            clipboard_recv,
             opts,
         } = r.call
         else {
             panic!("{:?}", r.call)
         };
-        assert_eq!((code.as_str(), ch, clipboard), ("123 456", 3, true));
+        // 旧的控制台不带 clipboardRecv：按原来的双向同步（None 跟 clipboard 一样）
+        assert_eq!(
+            (code.as_str(), ch, clipboard, clipboard_recv),
+            ("123 456", 3, true, None)
+        );
         assert_eq!(
             (opts.resume, opts.host_key, opts.pairing),
             (None, None, None)

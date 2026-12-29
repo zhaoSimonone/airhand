@@ -359,8 +359,8 @@ export type Command =
   | { cmd: "privacy"; sid: number; on: boolean }
   /** 把这里复制的文本发给被控端（网页版：浏览器自己读剪贴板） */
   | { cmd: "clipboard"; sid: number; text: string }
-  /** 打开 / 关闭剪贴板同步 */
-  | { cmd: "clipboardSync"; sid: number; enabled: boolean }
+  /** 打开 / 关闭剪贴板同步的两个方向（桌面版：由 Rust 同步这台电脑的剪贴板） */
+  | { cmd: "clipboardSync"; sid: number; send: boolean; recv: boolean }
   /** 这里的剪贴板换成了文件以外的东西：之前公告的文件不再是最新的（网页版） */
   | { cmd: "clipboardCleared"; sid: number }
   /** 收到了第 seq 帧画面（累积确认；控制台的 Worker 收到画面时自己发，走二进制，见 ack.ts） */
@@ -376,6 +376,14 @@ export interface PopoutFrames {
   close(label: string): Promise<void>;
 }
 
+/** 剪贴板同步的两个方向（分别开关：被控端可能不是人在操作，它复制的未必该盖掉这里的剪贴板） */
+export interface ClipboardFlags {
+  /** 本机（控制端）复制的 → 发给被控端 */
+  send: boolean;
+  /** 被控端复制的 → 放进本机剪贴板 */
+  recv: boolean;
+}
+
 /** 控制台与控制端服务之间的通道。会话的部分两种运行方式共用（console.ts 的 ConsoleLink） */
 export interface Backend {
   /** desktop = 桌面版（Tauri 窗口）；web = 网页版（浏览器） */
@@ -388,14 +396,14 @@ export interface Backend {
   view(canvas: HTMLCanvasElement, out: ViewOutput): MediaView;
   /**
    * 连接。`opts`：重连凭证、记下的对方公钥、配对码、开始时的画质和声音（见 ConnectOptions）；
-   * `view`：画面和声音交给它；`onEvent`：会话事件；`clipboard`：开始时是否同步剪贴板
+   * `view`：画面和声音交给它；`onEvent`：会话事件；`clipboard`：开始时剪贴板往哪边同步
    */
   connect(
     code: string,
     opts: ConnectOptions,
     view: MediaView,
     onEvent: (ev: SessionEvent) => void,
-    clipboard: boolean,
+    clipboard: ClipboardFlags,
   ): Promise<SessionInfo>;
   /** 在等的被控端（connect 返回过 hostOffline）重新上线了，参数是控制码（数字）。返回取消订阅的函数 */
   onHostOnline(cb: (code: number) => void): () => void;

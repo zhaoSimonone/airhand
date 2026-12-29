@@ -137,10 +137,12 @@ fn commands() -> Vec<(Value, Command)> {
             },
         ),
         (
-            json!({ "cmd": "clipboardSync", "sid": 3, "enabled": false }),
+            // 剪贴板同步的两个方向分别开关（桌面版）
+            json!({ "cmd": "clipboardSync", "sid": 3, "send": true, "recv": false }),
             Command::ClipboardSync {
                 sid: 3,
-                enabled: false,
+                send: true,
+                recv: false,
             },
         ),
         (
