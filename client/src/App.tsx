@@ -6,7 +6,7 @@ import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
 import { TitleBar } from "./components/TitleBar";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
-import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
+import { allowClose, applyFullscreen, closeTab, loadClipboardSync, loadDevices, reopenLast } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedDecoders } from "./lib/codec";
 import { setLang, useLang } from "./lib/i18n";
@@ -63,6 +63,7 @@ function Console() {
     const unMode = api.onModeChanged(store.setMode);
     void api.serverStatus().then(store.setServer);
     void loadDevices();
+    void loadClipboardSync();
     void supportedDecoders().then(store.setDecoders);
     const unStatus = api.onServerStatus(store.setServer);
     const unOnline = api.onHostOnline(store.hostOnline);

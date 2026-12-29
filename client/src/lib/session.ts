@@ -52,7 +52,7 @@ import { bestCodec, codecUsable } from "./codec";
 import type { MediaView } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
-import { store, loadClipboardSend, loadClipboardRecv, saveClipboardSync } from "./store";
+import { store } from "./store";
 import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area, type EnhanceLevel } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
@@ -150,10 +150,6 @@ export class RemoteSession {
   audioPackets = 0;
   settings: QualitySettings;
   scaleMode: ScaleMode = "fit";
-  /** 把本机（控制端）复制的剪贴板发给被控端（用户开关，默认打开，记在本机） */
-  clipboardSend = loadClipboardSend();
-  /** 把被控端复制的剪贴板放进本机剪贴板（用户开关，默认打开，记在本机） */
-  clipboardRecv = loadClipboardRecv();
   /** 播放远程声音（用户开关；实际只在当前查看的会话上播放） */
   audioEnabled = true;
   /** 音画同步开关（用户设置；实际只在播放声音时生效） */
@@ -1504,25 +1500,21 @@ export class RemoteSession {
     if (name !== undefined) this.popouts.get(name)?.popout.focus();
   }
 
-  /** 本机（控制端）→ 被控端：这里复制的发给对方 */
-  setClipboardSend(v: boolean) {
-    this.clipboardSend = v;
-    this.pushClipboardSync();
-    this.emit();
+  /** 把本机（控制端）复制的剪贴板发给被控端（用户开关，所有会话通用，记在本机，见 store） */
+  get clipboardSend(): boolean {
+    return store.get().clipboardSend;
   }
 
-  /** 被控端 → 本机（控制端）：对方复制的放进这里的剪贴板。被控端可能是自动化在跑，不想被打扰就关掉 */
-  setClipboardRecv(v: boolean) {
-    this.clipboardRecv = v;
-    this.pushClipboardSync();
-    this.emit();
+  /** 把被控端复制的剪贴板放进本机剪贴板（用户开关，所有会话通用，记在本机，见 store） */
+  get clipboardRecv(): boolean {
+    return store.get().clipboardRecv;
   }
 
-  private pushClipboardSync() {
-    saveClipboardSync(this.clipboardSend, this.clipboardRecv);
-    if (this.sid !== null) {
-      this.command({ cmd: "clipboardSync", sid: this.sid, send: this.clipboardSend, recv: this.clipboardRecv });
-    }
+  /** 剪贴板同步的两个方向变了（见 store 的 setClipboardSend / setClipboardRecv）：告诉对方 */
+  pushClipboardSync() {
+    if (this.sid === null) return;
+    const { clipboardSend: send, clipboardRecv: recv } = store.get();
+    this.command({ cmd: "clipboardSync", sid: this.sid, send, recv });
   }
 
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────

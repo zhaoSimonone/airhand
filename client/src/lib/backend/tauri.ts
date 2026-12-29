@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppInfo, Backend, Mode, PopoutFrames, SavedDevice, WindowFrame } from "../api";
+import type { AppInfo, Backend, ClipboardFlags, Mode, PopoutFrames, SavedDevice, WindowFrame } from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
 
@@ -85,6 +85,15 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   saveDevices(devices: SavedDevice[]) {
     return invoke<void>("devices_save", { devices });
+  }
+
+  // 剪贴板同步的开关记在 config.toml 里（控制台窗口是隐私模式，localStorage 关了窗口就没了）
+  loadClipboardSync() {
+    return invoke<ClipboardFlags>("clipboard_sync_load");
+  }
+
+  saveClipboardSync(flags: ClipboardFlags) {
+    return invoke<void>("clipboard_sync_save", { send: flags.send, recv: flags.recv });
   }
 
   setLanguage(lang: Lang) {

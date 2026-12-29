@@ -165,6 +165,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
   useSession(s);
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
+  // 剪贴板同步的两个方向（所有会话通用，记在本机）
+  const clipboardSend = useStore((st) => st.clipboardSend);
+  const clipboardRecv = useStore((st) => st.clipboardRecv);
   const title = useSessionTitle(s);
   const [menu, setMenu] = useState<Menu>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -458,7 +461,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               onClick={() => toggleMenu("clipboard")}
             >
               <IconClipboard size={17} />
-              {(s.clipboardSend || s.clipboardRecv) && <span className="tb-dot" />}
+              {(clipboardSend || clipboardRecv) && <span className="tb-dot" />}
             </button>
             {menu === "clipboard" && (
               <Dropdown onClose={closeMenu}>
@@ -475,8 +478,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                   <input
                     type="checkbox"
                     className="switch"
-                    checked={s.clipboardSend}
-                    onChange={(e) => s.setClipboardSend(e.target.checked)}
+                    checked={clipboardSend}
+                    onChange={(e) => store.setClipboardSend(e.target.checked)}
                   />
                 </label>
                 <label className="dd-item toggle">
@@ -489,8 +492,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                   <input
                     type="checkbox"
                     className="switch"
-                    checked={s.clipboardRecv}
-                    onChange={(e) => s.setClipboardRecv(e.target.checked)}
+                    checked={clipboardRecv}
+                    onChange={(e) => store.setClipboardRecv(e.target.checked)}
                   />
                 </label>
                 <button

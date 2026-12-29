@@ -234,6 +234,11 @@ class WebConsole extends ConsoleLink implements Backend {
     return null;
   }
   async saveDevices() {}
+  // 剪贴板同步的开关存在浏览器的 localStorage 里（见 store.ts），不用后端保存
+  async loadClipboardSync() {
+    return null;
+  }
+  async saveClipboardSync() {}
 }
 
 export function webBackend(): Backend {

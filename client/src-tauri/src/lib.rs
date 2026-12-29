@@ -625,6 +625,53 @@ fn app_mode(state: tauri::State<'_, AppState>) -> Mode {
     state.hub.borrow().mode
 }
 
+/// 控制台的剪贴板同步设置（两个方向，保存在 config.toml）
+#[derive(Serialize)]
+struct ClipboardSync {
+    send: bool,
+    recv: bool,
+}
+
+/// 控制台的剪贴板同步设置（记在 config.toml 里）。
+///
+/// 控制台的 WebView 是隐私模式（见 [`ephemeral`]），localStorage 关了窗口就没了，
+/// 所以剪贴板同步的两个方向要像"我的设备"一样记在配置文件里。每次都读文件（见 [`config::clipboard_sync`]）：
+/// 关掉控制台再打开时，上一次切换的值要能读回来
+#[tauri::command]
+fn clipboard_sync_load() -> ClipboardSync {
+    let (send, recv) = config::clipboard_sync();
+    ClipboardSync { send, recv }
+}
+
+/// 记下剪贴板同步的两个方向（工具栏的剪贴板菜单里切换时）
+#[tauri::command]
+#[cfg_attr(not(windows), allow(unused_variables))]
+async fn clipboard_sync_save(
+    state: tauri::State<'_, AppState>,
+    send: bool,
+    recv: bool,
+) -> Result<(), Problem> {
+    // Windows 安装版：配置文件在安装目录里，由服务里的被控端维护（托盘没有写权限），经命名管道交给它写
+    #[cfg(windows)]
+    if state.service_mode {
+        let connected = state.hub.borrow().service.is_some_and(|s| s.connected);
+        let sv = state.services.lock().unwrap();
+        return match &sv.host {
+            Some(Hosting::Service(link)) if connected => {
+                link.send(winsvc::ipc::ToAgent::SetClipboardSync { send, recv });
+                Ok(())
+            }
+            _ => Err(Problem::failed(
+                "the Airhand service isn't reachable from this session",
+            )),
+        };
+    }
+    tauri::async_runtime::spawn_blocking(move || config::save_clipboard_sync(send, recv))
+        .await
+        .map_err(Problem::failed)?
+        .map_err(|e| Problem::failed(format!("{e:#}")))
+}
+
 /// 我的设备（配置文件里本账户的）
 #[tauri::command]
 async fn devices_load() -> Vec<devices::Device> {
@@ -863,6 +910,8 @@ pub fn run() {
             app_info,
             app_mode,
             set_language,
+            clipboard_sync_load,
+            clipboard_sync_save,
             clipboard_text,
             set_fullscreen,
             window_fullscreen,

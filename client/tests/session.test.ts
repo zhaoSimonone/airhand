@@ -67,6 +67,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
           : c.cmd === "mic" ? [c.cmd, c.sid, c.enabled]
           : c.cmd === "privacy" ? [c.cmd, c.sid, c.on]
           : c.cmd === "view" ? [c.cmd, c.sid, plain(c.streams)]
+          : c.cmd === "clipboardSync" ? [c.cmd, c.sid, c.send, c.recv]
           : [c.cmd, c.sid],
         );
       },
@@ -699,4 +700,18 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "noDisplays" } });
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
+});
+
+test("剪贴板同步的两个方向读的是全局设置，变了马上告诉正在连着的会话", () => {
+  const { session, calls, store } = sessionHarness();
+  store.clipboardSend = true;
+  store.clipboardRecv = false;
+  assert.equal(session.clipboardSend, true);
+  assert.equal(session.clipboardRecv, false);
+  // 还没连上（没有 sid）时不发
+  session.pushClipboardSync();
+  assert.deepEqual(calls, []);
+  session.sid = 7;
+  session.pushClipboardSync();
+  assert.deepEqual(calls, [["clipboardSync", 7, true, false]]);
 });

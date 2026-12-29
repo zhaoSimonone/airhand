@@ -100,6 +100,18 @@ export async function loadDevices() {
   if (list && now.length > 0) saveDevices();
 }
 
+/**
+ * 读配置文件里记着的剪贴板同步设置（桌面版）。控制台窗口是隐私模式，localStorage 关了窗口就没了，
+ * 所以桌面版把这两个方向记在 config.toml 里（见 src-tauri 的 clipboard_sync_load）；网页版返回 null，用 localStorage
+ */
+export async function loadClipboardSync() {
+  const flags = await api.loadClipboardSync().catch((e) => {
+    console.warn("can't load the clipboard sync settings", e);
+    return null;
+  });
+  if (flags) store.hydrateClipboardSync(flags);
+}
+
 /** 保存：一次只存一份，存的时候取最新的列表（连续几次变化只存最后一次，也不会旧的盖掉新的） */
 let saving: Promise<void> = Promise.resolve();
 let dirty = false;

@@ -1,8 +1,10 @@
 // 全局状态：标签（会话 / 新建连接 / 多屏总览）、我的设备、服务器状态等。
-// "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；画面增强、本地光标、滚屏方式是这台电脑自己显示的偏好，
-// 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
+// "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；剪贴板同步的两个方向也是这台电脑自己的设置
+// （桌面版记在 config.toml 里：控制台窗口是隐私模式，localStorage 关了窗口就没了；网页版记在 localStorage 里）；
+// 画面增强、本地光标、滚屏方式是这台电脑自己显示的偏好，和对方无关，也存在 WebView / 浏览器的 localStorage 里；
+// 其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import type { AppInfo, Codec, Mode, Problem, QualitySettings, SavedDevice, ServerState } from "./api";
+import { api, type AppInfo, type ClipboardFlags, type Codec, type Mode, type Problem, type QualitySettings, type SavedDevice, type ServerState } from "./api";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
@@ -68,6 +70,13 @@ interface State {
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
+  /**
+   * 剪贴板同步：本机（控制端）复制的发给被控端（所有会话通用，默认打开）。被控端可能不是人在操作，
+   * 它复制的未必该盖掉这里的剪贴板，所以两个方向分开开关
+   */
+  clipboardSend: boolean;
+  /** 剪贴板同步：把被控端复制的放进本机剪贴板（所有会话通用，默认打开） */
+  clipboardRecv: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -125,10 +134,13 @@ export function loadClipboardRecv(): boolean {
   }
 }
 
-/** 记下剪贴板同步的两个方向（之后连别的电脑也按这个来） */
-export function saveClipboardSync(send: boolean, recv: boolean) {
+/** 记下剪贴板同步的两个方向（localStorage 一份；桌面版另外交给 Rust 写进 config.toml） */
+function persistClipboardSync(send: boolean, recv: boolean) {
   saveLocal(CLIPBOARD_SEND_KEY, send ? "1" : "0");
   saveLocal(CLIPBOARD_RECV_KEY, recv ? "1" : "0");
+  void api
+    .saveClipboardSync({ send, recv })
+    .catch((e) => console.warn("can't save the clipboard sync settings", e));
 }
 
 /** 记下这台电脑的显示偏好 */
@@ -165,6 +177,8 @@ let state: State = {
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
+  clipboardSend: loadClipboardSend(),
+  clipboardRecv: loadClipboardRecv(),
 };
 
 const listeners = new Set<() => void>();
@@ -173,6 +187,17 @@ function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   syncVisibility();
   for (const l of listeners) l();
+}
+
+/**
+ * 换剪贴板同步的两个方向：更新状态，正在连着的会话马上告诉对方；`persist` 时记下来（localStorage 和桌面版的
+ * config.toml）。启动时从配置文件读到的（hydrateClipboardSync）不用再写回去
+ */
+function setClipboardSync(send: boolean, recv: boolean, persist: boolean) {
+  if (send === state.clipboardSend && recv === state.clipboardRecv) return;
+  set({ clipboardSend: send, clipboardRecv: recv });
+  if (persist) persistClipboardSync(send, recv);
+  for (const s of state.sessions) s.pushClipboardSync();
 }
 
 /** 只有正在显示的会话保持全帧率；只有当前查看的会话（不含多屏总览）播放声音 */
@@ -254,6 +279,12 @@ export const store = {
     saveLocal(SCROLL_STYLE_KEY, scrollStyle);
     set({ scrollStyle });
   },
+  /** 剪贴板同步：本机复制的发给被控端。记下来，所有会话马上照这个来 */
+  setClipboardSend: (clipboardSend: boolean) => setClipboardSync(clipboardSend, state.clipboardRecv, true),
+  /** 剪贴板同步：接收被控端复制的。记下来，所有会话马上照这个来 */
+  setClipboardRecv: (clipboardRecv: boolean) => setClipboardSync(state.clipboardSend, clipboardRecv, true),
+  /** 配置文件里记着的剪贴板同步设置（桌面版启动时读到）：照它来，不用再存回去 */
+  hydrateClipboardSync: (flags: ClipboardFlags) => setClipboardSync(flags.send, flags.recv, false),
 
   // ── 标签 ──
 

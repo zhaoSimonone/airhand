@@ -95,6 +95,12 @@ pub enum ToAgent {
     SetLockOnEnd {
         on: bool,
     },
+    /// 控制台的剪贴板同步设置（工具栏的剪贴板菜单里切换的）：写进 config.toml
+    /// （控制台窗口是隐私模式，localStorage 关了窗口就没了）
+    SetClipboardSync {
+        send: bool,
+        recv: bool,
+    },
 }
 
 async fn send_line<W: AsyncWrite + Unpin>(w: &mut W, msg: &impl Serialize) -> Result<()> {
@@ -299,6 +305,17 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
                 Ok(Ok(())) => debug!(n, "saved the devices"),
                 Ok(Err(e)) => warn!("can't save the devices: {e:#}"),
                 Err(e) => warn!("can't save the devices: {e}"),
+            }
+        }
+        ToAgent::SetClipboardSync { send, recv } => {
+            let r = tokio::task::spawn_blocking(move || {
+                crate::config::save_clipboard_sync(send, recv)
+            })
+            .await;
+            match r {
+                Ok(Ok(())) => debug!(send, recv, "saved the clipboard sync settings"),
+                Ok(Err(e)) => warn!("can't save the clipboard sync settings: {e:#}"),
+                Err(e) => warn!("can't save the clipboard sync settings: {e}"),
             }
         }
     }

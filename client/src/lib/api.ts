@@ -445,6 +445,13 @@ export interface Backend {
   /** 保存整个列表 */
   saveDevices(devices: SavedDevice[]): Promise<void>;
   /**
+   * 剪贴板同步的两个方向（桌面版：config.toml 里记着的）。返回 null 表示没有配置文件可读（网页版：存在浏览器的
+   * localStorage 里）。控制台窗口是隐私模式，localStorage 关了窗口就没了，所以桌面版要记在配置文件里
+   */
+  loadClipboardSync(): Promise<ClipboardFlags | null>;
+  /** 记下剪贴板同步的两个方向（桌面版写进 config.toml；网页版什么也不做，界面自己存 localStorage） */
+  saveClipboardSync(flags: ClipboardFlags): Promise<void>;
+  /**
    * 剪贴板里的文件（见 files.ts）。这里复制的文件（粘贴到画面上、拖到画面上的）公告给被控端，它粘贴时才来取
    * （由 `files` 读）；桌面版的本机剪贴板由 Rust 端自己同步，只有拖放走这里
    */

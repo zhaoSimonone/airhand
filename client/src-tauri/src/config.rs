@@ -120,6 +120,12 @@ pub struct Settings {
     /// （[`save_pause_awdl`]，马上生效，不用重新启动）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub pause_awdl: bool,
+    /// 控制台的剪贴板同步：把本机复制的发给被控端（`clipboard_send`，默认开）。模板里没有它：
+    /// 在控制台的剪贴板菜单里切换时写入（[`save_clipboard_sync`]），马上生效，不用重新启动。
+    /// 控制台的 WebView 是隐私模式（localStorage 关了窗口就没了），所以要记在这里
+    pub clipboard_send: bool,
+    /// 控制台的剪贴板同步：接收被控端复制的、放进本机剪贴板（`clipboard_recv`，默认开）。同上
+    pub clipboard_recv: bool,
     /// 服务器分配的控制码和加密过的密钥（`[code]`），用 [`Settings::code`] 解开
     saved_code: Option<(i64, String)>,
 }
@@ -135,6 +141,8 @@ impl Default for Settings {
             lock_on_end: true,
             prevent_sleep: false,
             pause_awdl: false,
+            clipboard_send: true,
+            clipboard_recv: true,
             saved_code: None,
         }
     }
@@ -254,6 +262,12 @@ fn parse(text: &str) -> Result<Settings> {
     if let Some(v) = doc.get("pause_awdl").and_then(|v| v.as_bool()) {
         s.pause_awdl = v;
     }
+    if let Some(v) = doc.get("clipboard_send").and_then(|v| v.as_bool()) {
+        s.clipboard_send = v;
+    }
+    if let Some(v) = doc.get("clipboard_recv").and_then(|v| v.as_bool()) {
+        s.clipboard_recv = v;
+    }
     if let Some(v) = doc.get("language").and_then(|v| v.as_str()) {
         s.language = Lang::from_code(v);
         if s.language.is_none() {
@@ -268,6 +282,27 @@ fn parse(text: &str) -> Result<Settings> {
         }
     }
     Ok(s)
+}
+
+/// 现在记着的剪贴板同步设置（`clipboard_send`, `clipboard_recv`）。
+///
+/// 每次都读文件，不用 [`settings`]（它只在启动时读一次）：控制台关了再打开时（同一个进程里），
+/// 上一次在里面切换的值要能读回来。读不了（文件不存在、写坏了）就用启动时读到的
+pub fn clipboard_sync() -> (bool, bool) {
+    let fallback = || {
+        let s = settings();
+        (s.clipboard_send, s.clipboard_recv)
+    };
+    let Some(text) = read_text() else {
+        return fallback();
+    };
+    match parse(&text) {
+        Ok(s) => (s.clipboard_send, s.clipboard_recv),
+        Err(e) => {
+            warn!("can't read the clipboard sync settings: {e:#}");
+            fallback()
+        }
+    }
 }
 
 /// 连接中转服务器用的配置：服务器地址与指纹，加上本机名称（被控端和控制端共用）
@@ -405,7 +440,7 @@ autostart = true
 [code]
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit", then open Airhand again).
-# Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the console's "My devices"); your edits and comments are kept.
+# Airhand maintains this file (it saves the control code, the autostart setting, the UI language, the clipboard sync settings and the console's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
@@ -440,7 +475,7 @@ fn template_user(server: &str, fp: &str) -> String {
     };
     tr!(
         r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（{quit}，然后再打开 Airhand）。
-# 这个文件由 Airhand 维护（保存控制码、界面语言和控制台的"我的设备"），手动修改的内容和注释都会保留。
+# 这个文件由 Airhand 维护（保存控制码、界面语言、剪贴板同步设置和控制台的"我的设备"），手动修改的内容和注释都会保留。
 # 不小心删掉了也没关系：Airhand 会按默认配置重新生成，控制码和我的设备不会丢。
 # 里面的控制码能用来控制电脑，所以只有你的账户能读写这个文件（权限 600），不要发给别人。
 
@@ -457,7 +492,7 @@ fn template_user(server: &str, fp: &str) -> String {
 [code]
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
-# Airhand maintains this file (it saves the control code, the UI language and the console's "My devices"); your edits and comments are kept.
+# Airhand maintains this file (it saves the control code, the UI language, the clipboard sync settings and the console's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
 # The control codes in it can be used to control computers, so only your account can read and write it (mode 600). Don't share it.
 
@@ -503,7 +538,7 @@ fn last() -> MutexGuard<'static, Option<String>> {
 }
 
 /// 按模板（默认配置）生成配置文件的内容。`before` 是文件被删掉之前的内容：服务器等设置回到默认，
-/// 状态接着用——开机自动启动（Windows）、选过的界面语言、结束远程后锁屏、不自动睡眠、远程控制时暂停隔空投送、本机的控制码、我的设备。只搬值，模板里的说明和顺序不动
+/// 状态接着用——开机自动启动（Windows）、选过的界面语言、结束远程后锁屏、不自动睡眠、远程控制时暂停隔空投送、剪贴板同步的两个方向、本机的控制码、我的设备。只搬值，模板里的说明和顺序不动
 fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     let mut doc: DocumentMut = template().parse()?;
     let Some(old) = before.and_then(|t| t.parse::<DocumentMut>().ok()) else {
@@ -530,6 +565,17 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("pause_awdl").and_then(Item::as_bool) {
         put_pause_awdl(&mut doc, on);
+    }
+    if old.contains_key("clipboard_send") || old.contains_key("clipboard_recv") {
+        let send = old
+            .get("clipboard_send")
+            .and_then(Item::as_bool)
+            .unwrap_or(true);
+        let recv = old
+            .get("clipboard_recv")
+            .and_then(Item::as_bool)
+            .unwrap_or(true);
+        put_clipboard_sync(&mut doc, send, recv);
     }
     if let (Some(from), Some(to)) = (
         old.get("code").and_then(Item::as_table_like),
@@ -840,6 +886,46 @@ fn pause_awdl_note() -> String {
     tr!(
         "# 远程控制时暂停隔空投送（macOS）：用 Wi-Fi 联网、被远程控制或者控制别的电脑时暂停 AWDL（隔空投送、隔空播放、随航、通用控制等用的 Wi-Fi 直连），远程控制不再周期性地卡顿，结束后恢复。要装一个小组件，在菜单栏图标的菜单\"远程控制时暂停隔空投送\"里打开、关掉时记下\n",
         "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch \"Pause AirDrop during remote control\" in the menu bar icon's menu\n"
+    )
+}
+
+/// 保存控制台的剪贴板同步设置（工具栏的剪贴板菜单里切换的）：两个方向各记一项，马上生效，不用重新启动
+pub fn save_clipboard_sync(send: bool, recv: bool) -> Result<()> {
+    edit(|doc| {
+        put_clipboard_sync(doc, send, recv);
+        Ok(())
+    })
+}
+
+/// 写入 `clipboard_send` 和 `clipboard_recv`（模板里没有：默认两个方向都开。加上时各带一段说明）
+fn put_clipboard_sync(doc: &mut DocumentMut, send: bool, recv: bool) {
+    put_setting(
+        doc,
+        "clipboard_send",
+        toml_edit::value(send),
+        clipboard_send_note,
+    );
+    put_setting(
+        doc,
+        "clipboard_recv",
+        toml_edit::value(recv),
+        clipboard_recv_note,
+    );
+}
+
+/// `clipboard_send` 前面的说明
+fn clipboard_send_note() -> String {
+    tr!(
+        "# 剪贴板同步（控制端）：把本机复制的文字发给被控端（默认开）。在控制台的剪贴板菜单里切换时记下\n",
+        "# Clipboard sync (controller): send what you copy on this computer to the remote one (on by default). Saved when you switch it in the console's clipboard menu\n"
+    )
+}
+
+/// `clipboard_recv` 前面的说明
+fn clipboard_recv_note() -> String {
+    tr!(
+        "# 剪贴板同步（控制端）：接收被控端复制的文字，放进本机剪贴板（默认开）。在控制台的剪贴板菜单里切换时记下\n",
+        "# Clipboard sync (controller): receive what is copied on the remote computer into this computer's clipboard (on by default). Saved when you switch it in the console's clipboard menu\n"
     )
 }
 
@@ -1504,6 +1590,49 @@ mod tests {
         put_pause_awdl(&mut doc, true);
         let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
         assert!(parse(&again).unwrap().pause_awdl);
+    }
+
+    /// 剪贴板同步的两个方向默认都开（模板里没有这两项）；切换时记下，各带一段说明，之后只改值；
+    /// 文件被删掉重新生成时接着用
+    #[test]
+    fn clipboard_sync_is_saved() {
+        let tpl = template();
+        assert!(!tpl.contains("clipboard_send"));
+        assert!(!tpl.contains("clipboard_recv"));
+        let s = parse(&tpl).unwrap();
+        assert!(s.clipboard_send && s.clipboard_recv);
+
+        let mut doc: DocumentMut = tpl.parse().unwrap();
+        put_clipboard_sync(&mut doc, true, false);
+        let text = doc.to_string();
+        let send_note = clipboard_send_note();
+        let send_note = send_note.lines().next().unwrap();
+        let recv_note = clipboard_recv_note();
+        let recv_note = recv_note.lines().next().unwrap();
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
+        assert!(at(send_note) < at("clipboard_send = true"));
+        assert!(at("clipboard_send = true") < at(recv_note));
+        assert!(at(recv_note) < at("clipboard_recv = false"));
+        assert!(at("clipboard_recv = false") < at("[code]"));
+        let s = parse(&text).unwrap();
+        assert!(s.clipboard_send);
+        assert!(!s.clipboard_recv);
+
+        put_clipboard_sync(&mut doc, false, true);
+        let text = doc.to_string();
+        assert_eq!(text.matches(send_note).count(), 1);
+        assert_eq!(text.matches(recv_note).count(), 1);
+        assert_eq!(text.matches("clipboard_send = ").count(), 1);
+        assert_eq!(text.matches("clipboard_recv = ").count(), 1);
+        let s = parse(&text).unwrap();
+        assert!(!s.clipboard_send);
+        assert!(s.clipboard_recv);
+
+        put_clipboard_sync(&mut doc, true, false);
+        let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
+        let s = parse(&again).unwrap();
+        assert!(s.clipboard_send);
+        assert!(!s.clipboard_recv);
     }
 
     fn device(code: &str) -> crate::devices::Device {
